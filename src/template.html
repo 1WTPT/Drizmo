@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover"
+    />
+    <meta name="theme-color" content="#191a1c" />
+    <title>Drizmo — граффити-студия</title>
+    <link
+      rel="icon"
+      href="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAxMDAgMTAwIj48cmVjdCB3aWR0aD0iMTAwIiBoZWlnaHQ9IjEwMCIgcng9IjIzIiBmaWxsPSIjQTdFQTFCIi8+PHBhdGggZD0iTTI5IDIxSDU3Qzc4IDIxIDg4IDMzIDgzIDUyQzc4IDcwIDY1IDgwIDQ1IDgwSDE0TDI1IDQ0SDQ0TDM4IDY0SDQ5QzU3LjUgNjQgNjMgNTkgNjUgNTFDNjcuNSA0MiA2My41IDM3IDU1IDM3SDIwWiIgZmlsbD0iI2ZmZiIvPjwvc3ZnPg=="
+    />
+    <style>
+      /*CSS*/
+    </style>
+    <!--CREDIT-->
+  </head>
+  <body>
+    <header>
+      <div class="left group">
+        <div class="logo" aria-label="Drizmo">
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
+            <rect width="100" height="100" rx="23" fill="#A7EA1B" />
+            <path
+              d="M29 21H57C78 21 88 33 83 52C78 70 65 80 45 80H14L25 44H44L38 64H49C57.5 64 63 59 65 51C67.5 42 63.5 37 55 37H20Z"
+              fill="#fff"
+            />
+          </svg>
+          <span>Drizmo</span>
+        </div>
+        <span class="divider"></span>
+        <button id="project" class="group" data-tip="Меню проекта">
+          <span id="projectName">Скетч 01</span>
+          <i data-icon="down"></i>
+        </button>
+        <span id="status"></span>
+      </div>
+      <div class="center group">
+        <button id="undo" class="icon" data-tip="Отменить · Ctrl Z" disabled><i data-icon="undo"></i></button>
+        <button id="redo" class="icon" data-tip="Повторить · Ctrl Shift Z" disabled>
+          <i data-icon="redo"></i>
+        </button>
+        <span class="divider"></span>
+        <button class="icon" id="minus" data-tip="Отдалить · −"><i data-icon="minus"></i></button>
+        <button id="zoom" data-tip="Масштаб холста">100%</button>
+        <button class="icon" id="plus" data-tip="Приблизить · +"><i data-icon="plus"></i></button>
+        <button class="icon" id="fit" data-tip="Вписать холст · 0"><i data-icon="fit"></i></button>
+      </div>
+      <div class="right group">
+        <button id="help" class="icon" data-tip="Подсказки · ?"><i data-icon="help"></i></button>
+        <button id="fullscreen" class="icon" data-tip="Во весь экран · F"><i data-icon="full"></i></button>
+        <button id="mobilePanel" class="icon" data-tip="Кисти и слои"><i data-icon="tune"></i></button>
+        <button id="newProject" class="secondary" data-tip="Новый холст · Ctrl N">
+          <i data-icon="plus"></i>
+          <span>Новый холст</span>
+        </button>
+        <button id="export" class="primary" data-tip="Сохранить рисунок или проект">
+          <i data-icon="download"></i>
+          <span>Экспорт</span>
+        </button>
+      </div>
+    </header>
+    <div id="main">
+      <main id="area">
+        <div id="viewport">
+          <div id="board" class="checkers">
+            <canvas id="bg"></canvas>
+            <div id="stack"></div>
+            <canvas id="handles"></canvas>
+          </div>
+          <div id="cursor" hidden></div>
+        </div>
+        <div id="railSpace"><nav id="rail" aria-label="Инструменты"></nav></div>
+        <div id="bottom"><div id="colors"></div></div>
+        <div id="pathbar" hidden></div>
+        <button id="mobileUndo" hidden class="icon" data-tip="Отменить"><i data-icon="undo"></i></button>
+        <button id="mobileFit" hidden class="icon" data-tip="Вписать холст"><i data-icon="fit"></i></button>
+      </main>
+      <div id="backdrop" hidden></div>
+      <aside>
+        <section id="inspector"></section>
+        <section id="layerSection">
+          <div class="heading">
+            <h2>
+              <i data-icon="layers"></i>
+              Слои
+            </h2>
+            <button id="newLayer" data-tip="Добавить слой" class="icon"><i data-icon="plus"></i></button>
+          </div>
+          <div id="layers"></div>
+        </section>
+        <section id="materialSection">
+          <div class="heading"><h2>Холст</h2></div>
+          <button id="material" data-tip="Сменить поверхность"></button>
+        </section>
+      </aside>
+    </div>
+    <div id="popup" hidden></div>
+    <dialog id="dialog"></dialog>
+    <div id="tip" hidden role="tooltip"></div>
+    <div id="toast" role="status" hidden></div>
+    <input type="file" id="openFile" accept=".drizmo" hidden />
+    <input type="file" id="addImage" accept="image/png, image/jpeg, image/webp" hidden />
+    <!--SCRIPTS-->
+  </body>
+</html>
