@@ -38,7 +38,7 @@ foreach ($name in 'concrete', 'brick', 'steel', 'paper', 'dark', 'demo') {
     $images[$name] = 'data:image/webp;base64,' + (Get-DrizmoAssetBase64 "$name.webp")
 }
 $imageData = ConvertTo-Json -InputObject $images -Compress
-$scripts = foreach ($name in 'icons', 'brushes', 'storage', 'app', 'drawing', 'dialogs') {
+$scripts = foreach ($name in 'icons', 'trajectory', 'brushes', 'storage', 'app', 'compositor', 'drawing', 'dialogs') {
     $code = Read-DrizmoSource "$name.js"
     if (!$code.Trim() -or $code -match '</script\b') { throw "Invalid inline script: $name.js" }
     "<script>`n$code`n</script>"

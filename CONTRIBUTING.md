@@ -19,8 +19,10 @@
 | Файл | За что отвечает |
 | --- | --- |
 | [src/template.html](src/template.html) и [style.css](src/style.css) | Разметка окна и адаптивные панели. |
-| [src/brushes.js](src/brushes.js) | Формирование штрихов, распыл, щетина и рост капель. |
-| [src/drawing.js](src/drawing.js) | Ввод, жесты, масштаб, наложение штрихов и кривые Безье. |
+| [src/brushes.js](src/brushes.js) | Форма следа, распыл, щетина и движение капель. |
+| [src/trajectory.js](src/trajectory.js) | Сглаживание пути, выпрямление и привязка угла. |
+| [src/compositor.js](src/compositor.js) | Сглаживание краёв, наложение на слой, анимация подтёков и отмена штриха. |
+| [src/drawing.js](src/drawing.js) | Ввод, жесты, масштаб и кривые Безье. |
 | [src/app.js](src/app.js) | Состояние рисунка, настройки инструментов, слои и история действий. |
 | [src/dialogs.js](src/dialogs.js) | Палитра, меню, горячие клавиши и экспорт. |
 | [src/storage.js](src/storage.js) | Запись и чтение проектов, проверка данных и черновик IndexedDB. |
@@ -34,8 +36,11 @@
 
 ```powershell
 npm.cmd install --no-save --no-package-lock --ignore-scripts playwright-core@1.66.1
+node tests/brushes.cjs
 node tests/editor.cjs
 ```
+
+[Тест кистей](tests/brushes.cjs) проверяет плотность закраски, сглаживание и сохранность петель, линии толщиной 1 px, движение капель, панорамирование и недавние цвета.
 
 [Тест редактора](tests/editor.cjs) рисует разными кистями, проверяет кривые, слои, историю, экспорт, загрузку, восстановление черновика и компактное окно. Скриншоты и файлы тестов попадают в `dist/tests`. Для Chrome перед запуском укажите `$env:TEST_BROWSER = "chrome"`.
 
@@ -49,7 +54,7 @@ node tests/editor.cjs
 
 ## Выпуск
 
-[GitHub Actions](.github/workflows/build.yml) проверяет сборку при отправке коммитов и в pull request. В задании сравниваются сборки HTML под PowerShell 5.1 и 7, проверяются встроенные ресурсы и архитектура Windows x64. Архив артефактов содержит EXE и HTML.
+[GitHub Actions](.github/workflows/build.yml) проверяет сборку при отправке коммитов и в pull request. В задании сравниваются сборки HTML под PowerShell 5.1 и 7, проверяются встроенные ресурсы и архитектура Windows x64. Затем Chrome запускает обе проверки редактора. Архив артефактов содержит EXE и HTML.
 
 Отправка тега, начинающегося с `v`, запускает публикацию релиза с `Drizmo.exe`, `Drizmo.html` и контрольными суммами SHA-256. Для нового выпуска используйте ещё не занятый тег. Сборка не подписывает исполняемый файл.
 

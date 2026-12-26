@@ -3,8 +3,6 @@ const viewport = $('viewport'),
   board = $('board'),
   cursor = $('cursor'),
   handles = $('handles');
-const stroke = surface(1, 1),
-  composite = surface(1, 1);
 let zoom = 1,
   base = 1,
   dx = 0,
@@ -13,9 +11,7 @@ let zoom = 1,
   oy = 0,
   scale = 1,
   space = false,
-  gesture = null,
-  renderFrame = 0,
-  revisionSerial = 10;
+  gesture = null;
 let nodes = [],
   over = null,
   points = new Map(),
@@ -74,7 +70,7 @@ function syncCursor(p, alt = false) {
   board.style.cursor = '';
   viewport.style.cursor =
     gesture?.type === 'pan' ? 'grabbing' : space || tool === 'hand' ? 'grab' : 'default';
-  if (!p || space || tool === 'hand' || pinch || !inside(position(p))) return;
+  if (!p || gesture?.type === 'pan' || space || tool === 'hand' || pinch || !inside(position(p))) return;
   if (alt || ['picker', 'pen'].includes(tool)) {
     board.style.cursor = 'crosshair';
     return;
@@ -82,7 +78,17 @@ function syncCursor(p, alt = false) {
   board.style.cursor = 'none';
   cursor.hidden = false;
   const d = Math.max(5, settings[tool].size * scale);
-  Object.assign(cursor.style, { left: p.x + 'px', top: p.y + 'px', width: d + 'px', height: d + 'px' });
+  const chisel = tool === 'marker' && d >= 7;
+  Object.assign(cursor.style, {
+    left: p.x + 'px',
+    top: p.y + 'px',
+    width: d + 'px',
+    height: (chisel ? Math.max(2, d * 0.26) : d) + 'px',
+    borderRadius: chisel ? '12%' : '50%',
+    rotate: chisel ? settings.marker.angle + 'deg' : '0deg',
+    transform: 'none',
+    translate: '-50% -50%',
+  });
 }
 function sampleColor(p) {
   const g = ctx(surface(1, 1)),
@@ -92,7 +98,7 @@ function sampleColor(p) {
   for (const l of project.layers)
     if (l.visible) {
       g.globalAlpha = l.opacity / 100;
-      g.drawImage(l.canvas, x, y, 1, 1, 0, 0, 1, 1);
+      g.drawImage(wet?.layer === l && !painting ? composite : l.canvas, x, y, 1, 1, 0, 0, 1, 1);
     }
   const data = g.getImageData(0, 0, 1, 1).data;
   if (!data[3]) return toast('Здесь прозрачный фон');
@@ -100,127 +106,98 @@ function sampleColor(p) {
   setColor(hex);
   toast('Выбран цвет ' + ink);
 }
-// Keep each stroke separate until committed. A single opacity applies even at crossings.
-function beginStroke() {
-  const l = layer();
-  ctx(stroke).clearRect(0, 0, stroke.width, stroke.height);
-  l.canvas.hidden = true;
-  l.canvas.after(composite);
-  composite.style.opacity = l.opacity / 100;
-}
-function compose() {
-  renderFrame = 0;
-  const c = ctx(composite);
-  c.clearRect(0, 0, stroke.width, stroke.height);
-  c.drawImage(layer().canvas, 0, 0);
-  c.save();
-  c.globalAlpha = settings[tool].opacity / 100;
-  if (tool === 'eraser') c.globalCompositeOperation = 'destination-out';
-  c.drawImage(stroke, 0, 0);
-  c.restore();
-}
-function endStroke(accept, area) {
-  if (renderFrame) cancelAnimationFrame(renderFrame);
-  renderFrame = 0;
-  const l = layer();
-  if (accept && settings[tool].opacity > 0) {
-    compose();
-    const margin = Math.ceil(settings[tool].size * 2.6 + 8);
-    const x = Math.max(0, Math.floor(area.minX - margin)),
-      y = Math.max(0, Math.floor(area.minY - margin));
-    const w = Math.min(stroke.width, Math.ceil(area.maxX + margin)) - x;
-    const h =
-      (tool === 'squeeze' ? stroke.height : Math.min(stroke.height, Math.ceil(area.maxY + margin))) - y;
-    if (w > 0 && h > 0) {
-      const id = l.id;
-      const copy = (c) => {
-        const buf = surface(w, h);
-        ctx(buf).drawImage(c, x, y, w, h, 0, 0, w, h);
-        return buf;
-      };
-      let backup = copy(l.canvas);
-      const paste = (dest, c, sx, sy) => {
-        const g = ctx(dest.canvas);
-        g.clearRect(x, y, w, h);
-        g.drawImage(c, sx, sy, w, h, x, y, w, h);
-        dest.revision = ++revisionSerial;
-        thumb(dest);
-      };
-      paste(l, composite, x, y);
-      remember(
-        () => {
-          const dest = project.layers.find((item) => item.id === id);
-          const next = copy(dest.canvas);
-          paste(dest, backup, 0, 0);
-          backup = next;
-        },
-        w * h * 4,
-      );
-    }
-  }
-  composite.remove();
-  updateLayerStyle(l);
-}
-function bounds(p) {
-  return { minX: p.x, maxX: p.x, minY: p.y, maxY: p.y };
-}
-function expand(box, p) {
-  box.minX = Math.min(box.minX, p.x);
-  box.maxX = Math.max(box.maxX, p.x);
-  box.minY = Math.min(box.minY, p.y);
-  box.maxY = Math.max(box.maxY, p.y);
-}
-function queueFrame() {
-  if (!renderFrame) renderFrame = requestAnimationFrame(compose);
-}
 function startPaint(p, e) {
-  const type = e.shiftKey ? 'line' : 'paint',
-    s = settings[tool];
+  const s = settings[tool],
+    now = e.timeStamp || performance.now();
+  const a = { ...p, p: pressure(e), t: now };
   beginStroke();
-  const engine = GraffitiBrushes.create(ctx(stroke), tool, s, ink);
-  engine.start(p.x, p.y, pressure(e));
   gesture = {
-    type,
+    type: s.mode === 'line' || e.shiftKey ? 'line' : 'paint',
     id: e.pointerId,
-    engine,
-    last: p,
-    from: p,
-    area: bounds(p),
-    smooth: s.smooth,
-    stamp: performance.now(),
+    paint: GraffitiBrushes.create(tool, { ...s }, ink),
+    from: a,
+    last: a,
+    raw: [a],
+    area: bounds(a),
+    level: s.mode === 'smooth' ? s.stability : 0,
+    scale,
+    idle: tool === 'spray' || tool === 'squeeze',
+    dirty: true,
   };
-  if (type === 'paint' && ['squeeze', 'spray'].includes(tool)) {
-    const op = gesture;
-    op.timer = setInterval(() => {
-      const now = performance.now();
-      if (now - op.stamp > 65 && engine.hold(40)) queueFrame();
-    }, 40);
-  }
   queueFrame();
 }
 function paintMove(p, e, final = false) {
   const op = gesture;
-  if (op.type === 'line') {
-    ctx(stroke).clearRect(0, 0, stroke.width, stroke.height);
-    op.engine.end();
-    op.engine.start(op.from.x, op.from.y, 0.5);
-  } else if (op.smooth && !final) {
-    const t = clamp(0.27 + Math.hypot(p.x - op.last.x, p.y - op.last.y) * scale * 0.016, 0.27, 0.89);
-    p = { x: op.last.x + t * (p.x - op.last.x), y: op.last.y + t * (p.y - op.last.y) };
+  const time = Math.max(op.last.t, e.timeStamp || performance.now());
+  // Keep the release pressure of a pen from jumping back to mouse pressure.
+  p = { ...p, p: final ? op.last.p : pressure(e), t: time };
+  if (op.type === 'line' && e.ctrlKey) p = DrizmoGuide.snap(op.from, p);
+  if (Math.hypot(p.x - op.last.x, p.y - op.last.y) < 0.025) return;
+  if (op.type === 'paint') {
+    if (op.idle) op.last.hold = dwell(time - op.last.t);
+    op.raw.push(p);
   }
-  expand(op.area, p);
-  op.engine.move(p.x, p.y, pressure(e));
   op.last = p;
-  op.stamp = performance.now();
+  op.dirty = true;
   queueFrame();
+}
+function dwell(ms) {
+  return ms > 85 ? clamp(ms - 65, 0, tool === 'squeeze' ? 430 : 1550) : 0;
+}
+function brushPath(op) {
+  if (op.type === 'line') {
+    const a = op.from,
+      b = op.last;
+    // Width is constant in ruler mode, regardless of how fast the mouse
+    // travelled while positioning the end of the segment.
+    if (a === b) return [a];
+    const duration = Math.hypot(b.x - a.x, b.y - a.y);
+    return [
+      { ...a, p: 0.5 },
+      { ...b, p: 0.5, t: tool === 'brush' ? a.t + duration : b.t },
+    ];
+  }
+  if (!op.level) return op.raw;
+  // A pause is an explicit anchor. Preserve its dwell and ink load even
+  // when the adjacent portions of the path are strongly stabilized.
+  const path = [];
+  let start = 0;
+  for (let i = 1; i < op.raw.length; i++) {
+    if (!op.raw[i].hold && i !== op.raw.length - 1) continue;
+    const part = DrizmoGuide.trace(op.raw.slice(start, i + 1), op.level, op.scale);
+    for (let j = start ? 1 : 0; j < part.length; j++) path.push(part[j]);
+    start = i;
+  }
+  return path.length ? path : op.raw;
+}
+function renderBrush(op, now, final) {
+  if (op.idle) {
+    const ms = dwell(now - op.last.t);
+    if (ms < (tool === 'squeeze' ? 430 : 1550) && !final) queueFrame();
+    if (ms !== (op.last.hold || 0)) {
+      op.last.hold = ms;
+      op.dirty = true;
+    }
+  }
+  if (!final && !op.dirty) return false;
+  op.dirty = false;
+  const path = brushPath(op);
+  const c = ctx(stroke);
+  if (op.box) c.clearRect(op.box.x, op.box.y, op.box.w, op.box.h);
+  op.area = bounds(path[0]);
+  for (const p of path) expand(op.area, p);
+  const size = settings[tool].size;
+  op.box = rectFor(op.area, Math.ceil(size * 1.8 + 6));
+  const paint = (g) => op.paint(g, path);
+  painting.drops = final ? renderDetail(op.box, size, paint) : paint(c);
+  return true;
 }
 function finishGesture(accept = true) {
   if (!gesture) return;
   const op = gesture;
   gesture = null;
-  if (op.type === 'paint' || op.type === 'line') {
-    clearInterval(op.timer);
-    op.engine.end();
+  if (op.paint) {
+    if (accept) renderBrush(op, performance.now(), true);
     endStroke(accept, op.area);
   }
   if (op.type === 'node') {
@@ -238,7 +215,7 @@ function finishGesture(accept = true) {
 function hideHandles() {
   ctx(handles).clearRect(0, 0, handles.width, handles.height);
 }
-function pathPaint(extra = null, closed = false) {
+function pathPaint(extra = null, closed = false, final = false) {
   const c = ctx(stroke),
     s = settings.pen;
   c.clearRect(0, 0, stroke.width, stroke.height);
@@ -247,24 +224,32 @@ function pathPaint(extra = null, closed = false) {
   if (closed) list.push(list[0]);
   else if (extra) list.push({ ...extra, hx: 0, hy: 0 });
   const area = bounds(list[0]);
-  c.lineJoin = c.lineCap = 'round';
-  c.lineWidth = s.size;
-  c.strokeStyle = ink;
-  c.beginPath();
-  c.moveTo(list[0].x, list[0].y);
+  const path = new Path2D();
+  path.moveTo(list[0].x, list[0].y);
   for (let i = 1; i < list.length; i++) {
     const a = list[i - 1],
       b = list[i],
       u = { x: a.x + a.hx, y: a.y + a.hy },
       v = { x: b.x - b.hx, y: b.y - b.hy };
-    c.bezierCurveTo(u.x, u.y, v.x, v.y, b.x, b.y);
+    path.bezierCurveTo(u.x, u.y, v.x, v.y, b.x, b.y);
     expand(area, u);
     expand(area, v);
     expand(area, b);
   }
-  if (closed) c.closePath();
-  c.stroke();
-  compose();
+  if (closed) path.closePath();
+  const paint = (g) => {
+    g.save();
+    g.lineJoin = g.lineCap = 'round';
+    g.lineWidth = s.size;
+    g.strokeStyle = ink;
+    g.stroke(path);
+    g.restore();
+  };
+  if (final) renderDetail(rectFor(area, s.size + 4), s.size, paint);
+  else {
+    paint(c);
+    compose();
+  }
   return area;
 }
 function renderPath() {
@@ -272,7 +257,7 @@ function renderPath() {
   const bar = $('pathbar');
   bar.hidden = !nodes.length;
   if (!nodes.length) {
-    if (composite.isConnected && !gesture) endStroke(false);
+    if (painting && !gesture) endStroke(false);
     return;
   }
   $('applyPath').disabled = nodes.length < 2;
@@ -305,7 +290,7 @@ function finishPath(accept, closed = false) {
   if (!nodes.length) return;
   if (gesture?.type === 'node') gesture = null;
   const valid = accept && nodes.length > 1,
-    area = valid ? pathPaint(null, closed) : null;
+    area = valid ? pathPaint(null, closed, true) : null;
   endStroke(valid, area);
   nodes = [];
   over = null;
@@ -374,18 +359,17 @@ viewport.onpointerdown = (e) => {
     }
   }
   if (gesture || pinch) return;
-  if (space || tool === 'hand' || e.button === 1 || !inside(p)) {
+  if (space || tool === 'hand' || e.button === 1 || e.button === 2 || !inside(p)) {
     gesture = { type: 'pan', id: e.pointerId, start: localP, dx, dy };
     syncCursor();
     return;
   }
-  if (e.altKey || e.button === 2 || tool === 'picker') {
+  if (e.altKey || tool === 'picker') {
     sampleColor(p);
     return;
   }
-  if (!layer().visible || layer().opacity === 0)
-    return toast('Включите видимость слоя или выберите другой');
-  if (tool === 'pen') pathPoint(p, e);
+  if (!layer().visible || layer().opacity === 0) return toast('Включите видимость слоя или выберите другой');
+  if (tool === 'pen') pathPoint(e.ctrlKey && nodes.length ? DrizmoGuide.snap(nodes.at(-1), p) : p, e);
   else startPaint(p, e);
 };
 viewport.onpointermove = (e) => {
@@ -409,7 +393,7 @@ viewport.onpointermove = (e) => {
       const near = nodes.some((n) =>
         [0, -1, 1].some((d) => Math.hypot(p.x - n.x - n.hx * d, p.y - n.y - n.hy * d) * scale < 8),
       );
-      over = inside(p) && !near ? p : null;
+      over = inside(p) && !near ? (e.ctrlKey ? DrizmoGuide.snap(nodes.at(-1), p) : p) : null;
       if (near) board.style.cursor = 'pointer';
       renderPath();
     }
@@ -445,9 +429,9 @@ function pointerEnd(e) {
   if (gesture?.id !== e.pointerId) return;
   if (e.type === 'pointerup' && ['paint', 'line'].includes(gesture.type)) {
     const p = position(local(e));
-    if (Math.hypot(gesture.last.x - p.x, gesture.last.y - p.y) > 0.25) paintMove(p, e, true);
+    if (Math.hypot(gesture.last.x - p.x, gesture.last.y - p.y) > 0.025) paintMove(p, e, true);
   }
-  finishGesture();
+  finishGesture(e.type !== 'pointercancel');
   if (e.pointerType !== 'touch') syncCursor(local(e), e.altKey);
 }
 viewport.onpointerup = viewport.onpointercancel = viewport.onlostpointercapture = pointerEnd;

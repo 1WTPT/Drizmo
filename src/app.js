@@ -20,12 +20,16 @@ const materials = {
   transparent: 'Прозрачный',
 };
 const brushes = {
-  spray: ['Баллончик', 'S', { size: 64, opacity: 100, scatter: 52, hardness: 60, smooth: true }],
-  squeeze: ['Сквиззер', 'Q', { size: 36, opacity: 100, drips: 64, ink: 85, smooth: true }],
-  marker: ['Маркер', 'M', { size: 40, opacity: 100, angle: 135, texture: 25, smooth: true }],
-  brush: ['Кисть', 'B', { size: 42, opacity: 100, texture: 46, smooth: true }],
+  spray: [
+    'Баллончик',
+    'S',
+    { size: 64, opacity: 100, scatter: 52, hardness: 60, mode: 'smooth', stability: 72 },
+  ],
+  squeeze: ['Сквиззер', 'Q', { size: 36, opacity: 100, drips: 64, ink: 85, mode: 'smooth', stability: 72 }],
+  marker: ['Маркер', 'M', { size: 40, opacity: 100, angle: 135, texture: 25, mode: 'smooth', stability: 72 }],
+  brush: ['Кисть', 'B', { size: 42, opacity: 100, texture: 46, mode: 'smooth', stability: 72 }],
   pen: ['Перо', 'P', { size: 14, opacity: 100 }],
-  eraser: ['Ластик', 'E', { size: 68, opacity: 100, softness: 0, smooth: true }],
+  eraser: ['Ластик', 'E', { size: 68, opacity: 100, softness: 0, mode: 'smooth', stability: 72 }],
   picker: ['Пипетка', 'I', {}],
   hand: ['Рука', 'H', {}],
 };
@@ -39,6 +43,7 @@ const labels = {
   angle: 'Угол среза',
   texture: 'Текстура',
   softness: 'Мягкость',
+  stability: 'Сила',
 };
 const palette = [
   '#111113',
@@ -62,6 +67,7 @@ let project,
   tool,
   settings,
   recents,
+  used,
   previousTool = 'spray';
 const layer = () => project.layers.find((l) => l.id === project.active);
 function makeLayer(id, name, w = project.width, h = project.height) {
@@ -125,6 +131,9 @@ function swatchImage(key) {
 function setPrefs(p = {}) {
   ink = validColor(p.ink) ? p.ink.toUpperCase() : palette[6];
   recents = Array.isArray(p.recents) ? p.recents.filter(validColor).slice(0, 7) : [];
+  used = Array.isArray(p.used)
+    ? [...new Set(p.used.filter(validColor).map((c) => c.toUpperCase()))].slice(0, 4)
+    : [];
   tool = Object.hasOwn(brushes, p.tool) && !['hand', 'picker'].includes(p.tool) ? p.tool : 'spray';
   previousTool = tool;
   settings = {};
@@ -132,14 +141,15 @@ function setPrefs(p = {}) {
     settings[key] = { ...defaults };
     for (const k of Object.keys(defaults)) {
       const v = p.settings?.[key]?.[k];
-      if (k === 'smooth') {
-        if (typeof v === 'boolean') settings[key][k] = v;
+      if (k === 'mode') {
+        if (['free', 'smooth', 'line'].includes(v)) settings[key][k] = v;
+        else if (p.settings?.[key]?.smooth === false) settings[key][k] = 'free';
       } else if (Number.isFinite(v)) settings[key][k] = clamp(Math.round(v), minFor(k), maxFor(k));
     }
   }
 }
 function snapshot() {
-  return { ...project, prefs: { ink, recents, tool, settings } };
+  return { ...project, prefs: { ink, recents, used, tool, settings } };
 }
 function draftStatus(msg, bad = false) {
   const node = $('status');
@@ -179,8 +189,7 @@ window.drizmoBeforeClose = async () => {
   finishGesture();
   finishPath(true);
   return (
-    (await saveDraft()) ||
-    confirm('Не удалось сохранить черновик. Выйти без сохранения последних изменений?')
+    (await saveDraft()) || confirm('Не удалось сохранить черновик. Выйти без сохранения последних изменений?')
   );
 };
 document.addEventListener('visibilitychange', () => {
@@ -204,6 +213,7 @@ function remember(swap, bytes = 0) {
   changed();
 }
 function recordLayers(bytes = 0) {
+  finishWet();
   let before = project.layers.map((l) => ({ ...l })),
     active = project.active;
   remember(() => {
@@ -228,6 +238,7 @@ function travel(back = true) {
   const src = back ? past : future,
     dest = back ? future : past;
   if (!src.length) return;
+  finishWet();
   const entry = src.pop();
   entry.swap();
   dest.push(entry);
@@ -247,6 +258,7 @@ function changeMaterial(key) {
 const eye = (l) => (l.visible ? 'Скрыть слой' : 'Показать слой');
 let dragged;
 function renderLayers() {
+  finishWet();
   const list = $('layers'),
     stack = $('stack');
   const scroll = list.scrollTop;
@@ -402,7 +414,31 @@ function clearOrRemove(l, remove) {
   }
   renderLayers();
 }
+function rememberColor(color) {
+  if (used[0] === color) return;
+  used = [color, ...used.filter((c) => c !== color)].slice(0, 4);
+  renderUsedColors();
+}
+function renderUsedColors() {
+  const strip = $('usedColors');
+  strip.innerHTML = icon('clock', 17);
+  for (let i = 0; i < 4; i++) {
+    const color = used[i];
+    if (!color) {
+      strip.append(dom('span', 'used empty'));
+      continue;
+    }
+    const b = dom('button', 'used');
+    b.style.setProperty('--color', color);
+    b.dataset.tip = 'Недавний цвет · ' + color;
+    b.setAttribute('aria-label', 'Выбрать недавний цвет ' + color);
+    b.setAttribute('aria-pressed', color === ink);
+    b.onclick = () => setColor(color);
+    strip.append(b);
+  }
+}
 function refreshPalette() {
+  renderUsedColors();
   const holder = $('colors');
   holder.replaceChildren();
   for (const color of palette) {
@@ -498,17 +534,21 @@ function preview() {
     g = ctx(sample);
   const eraser = tool === 'eraser';
   const size = clamp(8 + Math.sqrt(s.size) * 6.4, 10, 108);
-  const b = GraffitiBrushes.create(g, tool, { ...s, size, seed: 983 }, eraser ? '#111215' : ink);
+  const color = eraser ? '#111215' : ink;
+  const paint = GraffitiBrushes.create(tool, { ...s, size, seed: 983 }, color);
+  const path = [];
   for (let i = 0; i <= 150; i++) {
     const t = i / 150,
       x = 53 + t * (w - 106);
-    const y =
-      h * 0.5 + Math.sin((t - 0.5) * Math.PI * 2.1) * 36 + (0.5 - t) * 54 - (tool === 'squeeze' ? 14 : 0);
-    const pressure = 0.09 + 0.56 * Math.sin(Math.PI * t) ** 0.6;
-    if (!i) b.start(x, y, pressure);
-    else b.move(x, y, pressure);
+    const line = s.mode === 'line';
+    const wave = line ? (0.5 - t) * 32 : Math.sin((t - 0.5) * Math.PI * 2.1) * 36 + (0.5 - t) * 54;
+    const tremor = !s.mode || line ? 0 : 3.5 * Math.sin(18 * Math.PI * t) + 2 * Math.sin(42 * Math.PI * t);
+    const y = h * 0.5 + wave + tremor - (tool === 'squeeze' ? 14 : 0);
+    const p = line ? 0.5 : 0.09 + 0.56 * Math.sin(Math.PI * t) ** 0.6;
+    path.push({ x, y, p, t: 4 * i });
   }
-  b.end();
+  const drops = paint(g, s.mode === 'smooth' ? DrizmoGuide.trace(path, s.stability, 0.62) : path);
+  GraffitiBrushes.paintDrops(g, drops, color);
   const dark =
     parseInt(ink.slice(1, 3), 16) * 0.3 +
       parseInt(ink.slice(3, 5), 16) * 0.58 +
@@ -571,7 +611,7 @@ function renderInspector() {
     const p = dom('p');
     p.textContent =
       tool === 'hand'
-        ? 'Тяните холст, чтобы перемещаться. Колесо меняет масштаб, клавиша 0 возвращает холст в центр.'
+        ? 'Тяните холст мышью. С любой кистью можно зажать правую кнопку. Колесо меняет масштаб, клавиша 0 возвращает холст в центр.'
         : 'Нажмите на рисунок, чтобы взять цвет. Затем можно сразу рисовать выбранным цветом.';
     const back = dom('button', 'secondary');
     back.textContent = 'Вернуться к рисованию';
@@ -590,7 +630,7 @@ function renderInspector() {
   const controls = dom('div', 'controls');
   box.append(c, controls);
   for (const k of Object.keys(s)) {
-    if (k === 'smooth') continue;
+    if (k === 'mode' || k === 'stability') continue;
     controls.append(
       slider(k, s[k], (v) => {
         s[k] = v;
@@ -600,18 +640,48 @@ function renderInspector() {
       }),
     );
   }
-  if (Object.hasOwn(s, 'smooth')) {
-    const toggle = dom('button', 'setting');
-    toggle.setAttribute('role', 'switch');
-    toggle.dataset.tip = 'Сглаживать дрожание руки';
-    toggle.innerHTML = '<span>' + icon('curve', 18) + 'Сглаживание</span><b class="switch"></b>';
-    toggle.setAttribute('aria-checked', s.smooth);
-    toggle.onclick = () => {
-      s.smooth = !s.smooth;
-      toggle.setAttribute('aria-checked', s.smooth);
+  if (Object.hasOwn(s, 'mode')) {
+    const guide = dom('div', 'guide');
+    const group = dom('div', 'modes');
+    group.setAttribute('role', 'group');
+    group.setAttribute('aria-label', 'Ведение штриха');
+    const options = [
+      ['free', 'От руки', 'Повторять движение руки без коррекции'],
+      ['smooth', 'Плавно', 'Сглаживать изгибы и убирать дрожание'],
+      ['line', 'Прямая', 'Соединять начало и конец штриха прямой линией'],
+    ];
+    const strength = slider('stability', s.stability, (value) => {
+      s.stability = value;
+      preview();
       changed(false);
+    });
+    strength.classList.add('strength');
+    strength.dataset.tip = 'Сила сглаживания · от 75% почти прямые штрихи выравниваются';
+    strength.querySelector('input[type="range"]').setAttribute('aria-label', 'Сила сглаживания');
+    const tip = dom('div', 'modeHint');
+    const update = () => {
+      for (const b of group.children) b.setAttribute('aria-pressed', s.mode === b.dataset.mode);
+      const smooth = s.mode === 'smooth';
+      strength.hidden = !smooth;
+      tip.hidden = smooth;
+      tip.textContent = s.mode === 'line' ? 'Ctrl · шаг угла 15°' : 'Shift · провести прямую';
     };
-    box.append(toggle);
+    for (const [key, title, help] of options) {
+      const b = dom('button');
+      b.textContent = title;
+      b.dataset.mode = key;
+      b.dataset.tip = help;
+      b.onclick = () => {
+        s.mode = key;
+        update();
+        preview();
+        changed(false);
+      };
+      group.append(b);
+    }
+    guide.append(group, strength, tip);
+    box.append(guide);
+    update();
   }
   if (tool === 'pen') {
     const p = dom('p');
@@ -651,7 +721,9 @@ async function mount(doc, isDirty = false) {
   ready = false;
   clearTimeout(pending);
   closePop();
+  finishGesture(false);
   finishPath(false);
+  finishWet();
   past.length = future.length = 0;
   historyBytes = 0;
   historyUI();

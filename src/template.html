@@ -73,7 +73,10 @@
           <div id="cursor" hidden></div>
         </div>
         <div id="railSpace"><nav id="rail" aria-label="Инструменты"></nav></div>
-        <div id="bottom"><div id="colors"></div></div>
+        <div id="bottom">
+          <div id="colors" role="group" aria-label="Палитра"></div>
+          <div id="usedColors" role="group" aria-label="Последние четыре цвета" data-tip="Последние четыре цвета рисунка"></div>
+        </div>
         <div id="pathbar" hidden></div>
         <button id="mobileUndo" hidden class="icon" data-tip="Отменить"><i data-icon="undo"></i></button>
         <button id="mobileFit" hidden class="icon" data-tip="Вписать холст"><i data-icon="fit"></i></button>

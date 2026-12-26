@@ -13,7 +13,7 @@ using Microsoft.Web.WebView2.WinForms;
 [assembly: AssemblyTitle("Drizmo")]
 [assembly: AssemblyProduct("Drizmo")]
 [assembly: AssemblyDescription("Граффити-студия")]
-[assembly: AssemblyVersion("1.0.0.0")]
+[assembly: AssemblyVersion("1.1.0.0")]
 
 internal static class Program
 {

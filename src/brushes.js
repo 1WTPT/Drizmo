@@ -1,415 +1,470 @@
-/* Canvas 2D brushes. Paint one stroke onto a fresh transparent surface.
-   Overall opacity and the eraser's destination-out blend belong to the layer compositor. */
+/* The painter operates on the whole path, in document units. Stroke opacity
+   is applied exactly once by the compositor, including at self-intersections. */
 (() => {
   'use strict';
   const TAU = Math.PI * 2;
-  const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
-  const lerp = (a, b, f) => a + (b - a) * f;
-  const pressure = (p) => (Number.isFinite(p) && p > 0 ? Math.min(1, p) : 0.5);
-  const defaults = { spray: 58, squeeze: 34, marker: 28, brush: 32, eraser: 45, pen: 12 };
-
-  // Reuse a colorized stamp throughout a stroke. No pixel readback on the artwork.
-  function radialStamp(color, stops, diameter) {
-    const n = clamp(Math.ceil(diameter * 1.15), 32, 320);
-    const surface =
-      typeof OffscreenCanvas === 'function' ? new OffscreenCanvas(n, n) : document.createElement('canvas');
-    surface.width = surface.height = n;
-    const c = surface.getContext('2d', { willReadFrequently: true });
-    const g = c.createRadialGradient(n / 2, n / 2, 0, n / 2, n / 2, n / 2);
-    for (const [r, a] of stops) g.addColorStop(r, 'rgba(0,0,0,' + a + ')');
-    c.fillStyle = g;
-    c.fillRect(0, 0, n, n);
-    c.globalCompositeOperation = 'source-in';
-    c.fillStyle = color;
-    c.fillRect(0, 0, n, n);
-    return surface;
+  const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
+  const mix = (a, b, t) => a + (b - a) * t;
+  const dist = (a, b) => Math.hypot(b.x - a.x, b.y - a.y);
+  function random(seed) {
+    return () => (seed = (Math.imul(1664525, seed) + 1013904223) >>> 0) / 4294967296;
+  }
+  function circle(path, x, y, r) {
+    path.moveTo(x + r, y);
+    path.arc(x, y, r, 0, TAU);
+  }
+  function polyline(points) {
+    const path = new Path2D();
+    path.moveTo(points[0].x, points[0].y);
+    for (const p of points) path.lineTo(p.x, p.y);
+    return path;
+  }
+  function stroke(g, path, width, alpha = 1) {
+    g.globalAlpha = alpha;
+    g.lineWidth = width;
+    g.stroke(path);
   }
 
-  function create(ctx, type, settings = {}, color = '#141414') {
-    const size = clamp(+settings.size || defaults[type] || 12, 1, 240);
-    const r = size * 0.5;
-    const amount = (key, fallback) =>
-      clamp(Number.isFinite(+settings[key]) ? +settings[key] : fallback, 0, 100) / 100;
-    const hard = amount('hardness', 60);
-    const scatter = amount('scatter', 52);
-    const ink = amount('ink', 85);
-    const drips = amount('drips', 58);
-    const texture = amount('texture', type === 'marker' ? 25 : 45);
-    const soft = amount('softness', 0);
-    const angle = Number.isFinite(+settings.angle) ? (+settings.angle * Math.PI) / 180 : 0.75 * Math.PI;
-    const cs = Math.cos(angle),
-      sn = Math.sin(angle);
-    // An optional seed lets a live settings preview retain the same grain between redraws.
-    let seed = (settings.seed === undefined ? Math.random() * 4294967296 : +settings.seed) >>> 0;
-    const rand = () => (seed = (Math.imul(1664525, seed) + 1013904223) >>> 0) / 4294967296;
-    const signed = () => 2 * rand() - 1;
-    let x,
-      y,
-      radius,
-      active = false,
-      lastTime,
-      idle,
-      travelled,
-      nextDrip,
-      hanging;
-    const fine = size < 4 && (type === 'spray' || type === 'squeeze');
-    let stamp;
-    const fibers = [];
+  function roundTip(g, points, path, diameter, alpha = 1) {
+    if (points.length > 1) return stroke(g, path, diameter, alpha);
+    g.globalAlpha = alpha;
+    g.beginPath();
+    g.arc(points[0].x, points[0].y, diameter * 0.5, 0, TAU);
+    g.fill();
+  }
 
-    if (type === 'spray' && !fine) {
-      const core = 0.77 * hard * hard;
-      stamp = radialStamp(
-        color,
-        [
-          [0, 1],
-          [core, 1],
-          [lerp(core, 1, 0.3), 0.82],
-          [lerp(core, 1, 0.62), 0.36],
-          [lerp(core, 1, 0.86), 0.074],
-          [1, 0],
-        ],
-        size,
-      );
-    } else if (type === 'eraser' && soft > 0 && size >= 3) {
-      stamp = radialStamp(
-        color,
-        [
-          [0, 1],
-          [1 - soft, 1],
-          [1 - soft * 0.79, 0.55],
-          [1 - soft * 0.55, 0.21],
-          [1 - soft * 0.28, 0.04],
-          [1, 0],
-        ],
-        size,
-      );
-    } else if (type === 'squeeze' && !fine) {
-      stamp = radialStamp(
-        color,
-        [
-          [0, 1],
-          [0.74 + 0.19 * ink, 1],
-          [0.93 + 0.05 * ink, 0.8],
-          [1, 0],
-        ],
-        size,
-      );
-    } else if (type === 'marker' && texture) {
-      const count = Math.ceil(size * 0.94);
-      for (let i = 0; i < count; i++) {
-        fibers.push({
-          u: size * ((i + rand()) / count - 0.5),
-          v: signed() * r * 0.24,
-          w: 0.5 + rand() * 1.4,
-          a: 0.36 + 0.64 * rand(),
-        });
+  // A swept disk of varying radius. Use the true common tangents between
+  // adjacent disks. All subpaths wind the same way, even on a return stroke.
+  function ribbon(points, factor = 1) {
+    const path = new Path2D();
+    let a;
+    for (const b of points) {
+      const br = b.r * factor;
+      circle(path, b.x, b.y, br);
+      if (a) {
+        const ar = a.r * factor,
+          d = dist(a, b);
+        if (d > Math.abs(ar - br) + 0.0001) {
+          const u = (b.x - a.x) / d,
+            v = (b.y - a.y) / d;
+          const s = (ar - br) / d,
+            t = Math.sqrt(1 - s * s);
+          const ax = u * s + v * t,
+            ay = v * s - u * t;
+          const bx = u * s - v * t,
+            by = v * s + u * t;
+          path.moveTo(a.x + ar * ax, a.y + ar * ay);
+          path.lineTo(b.x + br * ax, b.y + br * ay);
+          path.lineTo(b.x + br * bx, b.y + br * by);
+          path.lineTo(a.x + ar * bx, a.y + ar * by);
+          path.closePath();
+        }
       }
-    } else if (type === 'brush' && texture) {
-      const count = Math.ceil(10 + size * 1.6);
-      for (let i = 0; i < count; i++) {
-        const a = TAU * rand(),
-          edge = rand();
-        const d = 1 - texture * 0.49 + texture * 0.65 * edge;
-        fibers.push({
-          u: Math.cos(a) * d,
-          v: Math.sin(a) * d,
-          offset: signed() * Math.PI,
-          w: (0.5 + rand() * 1.85) * (1.32 - edge * 0.77) * Math.min(1, size / 6),
-          a: (0.55 + rand() * 0.45) * (1 - edge * 0.42),
-        });
-      }
+      a = b;
     }
+    return path;
+  }
 
-    function prepare() {
-      ctx.save();
-      ctx.fillStyle = ctx.strokeStyle = color;
-      ctx.globalAlpha = 1;
-      ctx.globalCompositeOperation = 'source-over';
-      ctx.lineCap = ctx.lineJoin = 'round';
-    }
-    function dot(cx, cy, rad) {
-      ctx.beginPath();
-      ctx.arc(cx, cy, rad, 0, TAU);
-      ctx.fill();
-    }
-    function line(x0, y0, x1, y1, width) {
-      ctx.lineWidth = width;
-      ctx.beginPath();
-      ctx.moveTo(x0, y0);
-      ctx.lineTo(x1, y1);
-      ctx.stroke();
-    }
-
-    // Stray aerosol particles are deposited in an annulus around the denser jet.
-    function sprayDust(cx, cy, rad, load) {
-      if (scatter <= 0) return;
-      const scale = clamp(Math.sqrt(rad / 24), 0.43, 2.1);
-      const n = Math.floor(load * scatter * (0.5 + 3.35 * rad) + rand());
-      for (let i = 0; i < n; i++) {
-        const a = rand() * TAU;
-        const t = rand(),
-          spread = t * t;
-        const d = rad * (0.61 + hard * 0.16 + spread * (0.45 + scatter * 1.0)) + rand();
-        const px = cx + Math.cos(a) * d,
-          py = cy + Math.sin(a) * d;
-        const sz = (0.47 + 1.39 * Math.pow(rand(), 3)) * scale * (rand() < 0.026 ? 1.95 : 1);
-        ctx.globalAlpha = (0.24 + 0.67 * rand()) * (1 - 0.53 * spread);
-        if (sz < 1.6) ctx.fillRect(px - sz / 2, py - sz / 2, sz, sz);
-        else dot(px, py, sz * 0.5);
+  // The marker sweeps a solid chisel. Its grain lives outside the core, so
+  // filling an outline cannot create a grid of semi-transparent seams.
+  function marker(g, points, r, angle, texture, seed) {
+    const u = Math.cos(angle),
+      v = Math.sin(angle);
+    const h = Math.max(0.5, r * 0.26);
+    const corner = Math.min(h * 0.7, 0.22 + r * 0.047);
+    const w = Math.max(0.05, r - corner),
+      half = h - corner;
+    const path = new Path2D();
+    const local = points.map((p) => ({ x: p.x * u + p.y * v, y: p.y * u - p.x * v }));
+    let a = local[0];
+    path.rect(a.x - w, a.y - half, 2 * w, 2 * half);
+    for (let i = 1; i < local.length; i++) {
+      const b = local[i],
+        left = b.x < a.x ? b : a,
+        right = left === a ? b : a;
+      if (right.y >= left.y) {
+        path.moveTo(left.x - w, left.y - half);
+        path.lineTo(left.x + w, left.y - half);
+        path.lineTo(right.x + w, right.y - half);
+        path.lineTo(right.x + w, right.y + half);
+        path.lineTo(right.x - w, right.y + half);
+        path.lineTo(left.x - w, left.y + half);
+      } else {
+        path.moveTo(left.x - w, left.y - half);
+        path.lineTo(right.x - w, right.y - half);
+        path.lineTo(right.x + w, right.y - half);
+        path.lineTo(right.x + w, right.y + half);
+        path.lineTo(left.x + w, left.y + half);
+        path.lineTo(left.x - w, left.y + half);
       }
+      path.closePath();
+      a = b;
     }
-    function dab(cx, cy, rad, load, first = false) {
-      if (fine) {
-        // Sampling a radial bitmap just one pixel wide can miss every pixel center.
-        ctx.globalAlpha = type === 'spray' ? 0.59 + hard * 0.3 : 0.52 + ink * 0.48;
-        dot(cx, cy, Math.max(0.5, rad));
-        if (type === 'spray') sprayDust(cx, cy, rad, load);
-        return;
-      }
-      if (type === 'spray') {
-        const jitter = rad * scatter * 0.039;
-        const dx = cx + signed() * jitter,
-          dy = cy + signed() * jitter;
-        const a = first ? 0.6 + 0.34 * hard : 0.23 + 0.37 * hard;
-        ctx.globalAlpha = 1 - Math.pow(1 - a, load);
-        ctx.drawImage(stamp, dx - rad, dy - rad, rad * 2, rad * 2);
-        sprayDust(cx, cy, rad, load);
-      } else if (type === 'squeeze') {
-        const a = first ? 0.56 + 0.44 * ink : 0.15 + 0.77 * ink;
-        ctx.globalAlpha = 1 - Math.pow(1 - a, load);
-        ctx.drawImage(stamp, cx - rad, cy - rad, rad * 2, rad * 2);
-        const n = Math.floor(load * (0.095 * rad + 0.15) * ink + rand());
+    g.rotate(angle);
+    g.fill(path);
+    stroke(g, path, corner * 2);
+    if (texture <= 0 || r < 2) return;
+    const rnd = random(seed),
+      strand = polyline(local);
+    const n = Math.ceil(2 + texture * Math.min(10, r * 0.48));
+    for (const x of [-1, 1]) {
+      for (const y of [-1, 1]) {
         for (let i = 0; i < n; i++) {
-          const theta = TAU * rand(),
-            dist = rad * (0.94 + Math.pow(rand(), 4) * 0.56);
-          const sz = Math.min(0.095 * rad + 0.35, 0.33 + rand() * Math.sqrt(rad) * 0.24);
-          ctx.globalAlpha = 0.64 + 0.36 * rand();
-          dot(cx + Math.cos(theta) * dist, cy + Math.sin(theta) * dist, sz);
-        }
-      } else {
-        ctx.globalAlpha = Math.min(1, load);
-        ctx.drawImage(stamp, cx - rad, cy - rad, 2 * rad, 2 * rad);
-      }
-    }
-    function radiusAt(pr) {
-      if (type === 'spray') return r * (0.72 + 0.56 * pr);
-      if (type === 'squeeze') return r * (0.69 + 0.62 * pr);
-      return r;
-    }
-
-    // A wet nib accumulates a drop after travelling some distance, or sitting still.
-    function interval() {
-      return drips === 0
-        ? Infinity
-        : ((14 + size * 1.64) * (0.5 + 0.96 * rand())) / (drips * (0.5 + 0.58 * ink));
-    }
-    function drip(cx, cy, rad, held) {
-      const width = Math.max(0.52, Math.pow(rad, 0.72) * (0.09 + 0.25 * rand()) * (0.62 + 0.53 * ink));
-      const reach = Math.min(260, 10 + 6.4 * Math.pow(rad, 0.91));
-      return {
-        x: cx + signed() * rad * (held ? 0.48 : 0.76),
-        y: cy + rad * 0.51,
-        length:
-          rad * 0.62 +
-          reach *
-            (0.36 + 1.02 * drips) *
-            (0.46 + 0.68 * ink) *
-            (held ? 1.38 : 0.18 + 1.35 * Math.pow(rand(), 1.7)),
-        width,
-        phase: TAU * rand(),
-        tilt: signed() * 0.027,
-        progress: 0,
-      };
-    }
-    function grow(d, fraction, tip) {
-      const count = Math.max(1, Math.ceil(((fraction - d.progress) * d.length) / 4));
-      const left = [],
-        right = [];
-      let cx, cy;
-      for (let i = 0; i <= count; i++) {
-        const t = lerp(d.progress, fraction, i / count);
-        const run = t * d.length;
-        const width = d.width * (1 + 0.085 * Math.cos(run * 0.51 + d.phase) + 1.3 * Math.exp(-t * 14));
-        cx = d.x + d.tilt * run + 0.43 * Math.sin(d.phase + run * 0.163) + 0.25 * Math.cos(run * 0.39);
-        cy = d.y + run;
-        left.push([cx - width, cy]);
-        right.push([cx + width, cy]);
-      }
-      ctx.globalAlpha = 0.78 + 0.22 * ink;
-      ctx.beginPath();
-      ctx.moveTo(...left[0]);
-      for (const pt of left) ctx.lineTo(...pt);
-      for (const pt of right.reverse()) ctx.lineTo(...pt);
-      ctx.closePath();
-      ctx.fill();
-      d.progress = fraction;
-      if (tip) {
-        ctx.beginPath();
-        ctx.ellipse(cx, cy, d.width * 1.45, d.width * 1.97, 0, 0, TAU);
-        ctx.fill();
-      }
-    }
-    function finishDrip() {
-      if (hanging) {
-        grow(hanging, hanging.progress, true);
-        hanging = null;
-      }
-    }
-    function paintDabs(nx, ny, nr, dist) {
-      if (fine) {
-        ctx.globalAlpha = type === 'spray' ? 0.59 + hard * 0.3 : 0.52 + ink * 0.48;
-        line(x, y, nx, ny, Math.max(1, radius + nr));
-      }
-      const stride = fine ? 2 : Math.max(0.55, Math.min(radius, nr) * (type === 'spray' ? 0.23 : 0.185));
-      const count = Math.ceil(dist / stride);
-      const load = dist / (stride * count);
-      for (let i = 1; i <= count; i++) {
-        const t = i / count,
-          cx = lerp(x, nx, t),
-          cy = lerp(y, ny, t),
-          rad = lerp(radius, nr, t);
-        if (!fine) dab(cx, cy, rad, load);
-        else if (type === 'spray') sprayDust(cx, cy, rad, load);
-        if (type === 'squeeze') {
-          nextDrip -= dist / count;
-          if (nextDrip <= 0) {
-            grow(drip(cx, cy, rad, false), 1, true);
-            nextDrip = interval();
-          }
+          const edge = (i + rnd()) / n;
+          const reach = texture * Math.min(r * 0.14, 4.5) * edge;
+          g.save();
+          g.translate(x * (r - 0.32 + reach), y * (h - 0.35 + reach * (rnd() - 0.3)));
+          stroke(g, strand, 0.42 + rnd() * 0.87, (0.25 + rnd() * 0.64) * (1 - edge * 0.58));
+          g.restore();
         }
       }
     }
-
-    function marker(nx, ny) {
-      // Sweep the full flat nib, including the thin side when moving along the long axis.
-      const dx = nx - x,
-        dy = ny - y;
-      const du = dx * cs + dy * sn,
-        dv = -dx * sn + dy * cs;
-      const w = (du < 0 ? -1 : 1) * r,
-        h = (dv < 0 ? -1 : 1) * Math.max(0.51, r * 0.26);
-      ctx.translate(x, y);
-      ctx.rotate(angle);
-      ctx.globalAlpha = 1 - 0.63 * texture;
-      ctx.beginPath();
-      ctx.moveTo(-w, h);
-      ctx.lineTo(-w, -h);
-      ctx.lineTo(w, -h);
-      ctx.lineTo(du + w, dv - h);
-      ctx.lineTo(du + w, dv + h);
-      ctx.lineTo(du - w, dv + h);
-      ctx.closePath();
-      ctx.fill();
-      for (const f of fibers) {
-        ctx.globalAlpha = f.a;
-        line(f.u, f.v, du + f.u, dv + f.v, f.w);
-      }
-    }
-
-    function bristleBrush(nx, ny, nr, dist) {
-      const body = 1 - texture * 0.43;
-      if (dist > 0.001) {
-        const u = ((y - ny) / dist) * body,
-          v = ((nx - x) / dist) * body;
-        ctx.beginPath();
-        ctx.moveTo(x + u * radius, y + v * radius);
-        ctx.lineTo(nx + u * nr, ny + v * nr);
-        ctx.lineTo(nx - u * nr, ny - v * nr);
-        ctx.lineTo(x - u * radius, y - v * radius);
-        ctx.closePath();
-        ctx.fill();
-      }
-      dot(nx, ny, nr * body);
-      const phase = travelled / (3.5 + r * 0.84),
-        next = phase + dist / (3.5 + r * 0.84);
-      for (const f of fibers) {
-        const a = radius * (1 + 0.055 * texture * Math.cos(phase + f.offset));
-        const b = nr * (1 + 0.055 * texture * Math.cos(next + f.offset));
-        ctx.globalAlpha = f.a;
-        const width = Math.max(0.35, f.w * Math.sqrt(nr / r));
-        if (dist === 0) dot(x + f.u * a, y + f.v * a, width * 0.5);
-        else line(x + f.u * a, y + f.v * a, nx + f.u * b, ny + f.v * b, width);
-      }
-    }
-
-    function start(cx, cy, pr) {
-      if (!Number.isFinite(cx) || !Number.isFinite(cy)) return;
-      if (active) end();
-      active = true;
-      x = cx;
-      y = cy;
-      const p = pressure(pr);
-      idle = travelled = 0;
-      radius = radiusAt(p);
-      nextDrip = interval() * (0.12 + 0.43 * rand());
-      prepare();
-      if (type === 'marker') marker(x, y);
-      else if (type === 'brush') {
-        radius = Math.max(0.5, r * 0.81 * Math.pow(2 * p, 0.74));
-        bristleBrush(x, y, radius, 0);
-      } else if (stamp || fine) dab(x, y, radius, 1, true);
-      else dot(x, y, r);
-      ctx.restore();
-      lastTime = performance.now();
-    }
-    function move(nx, ny, pr) {
-      if (!Number.isFinite(nx) || !Number.isFinite(ny)) return;
-      if (!active) return start(nx, ny, pr);
-      const dist = Math.hypot(nx - x, ny - y);
-      if (dist < 0.001) return;
-      const now = performance.now(),
-        dt = now - lastTime;
-      const np = pressure(pr);
-      let nr = radiusAt(np);
-      prepare();
-      finishDrip();
-      if (type === 'marker') marker(nx, ny);
-      else if (type === 'brush') {
-        const speed = dist / clamp(dt < 1 ? 8 : dt, 3, 45);
-        const target = r * (0.38 + 0.66 / (1 + 0.23 * speed * speed)) * Math.pow(2 * np, 0.74);
-        nr = Math.max(0.5, lerp(radius, target, 1 - Math.exp(-dist / (3 + 0.62 * r))));
-        bristleBrush(nx, ny, nr, dist);
-      } else if (stamp || fine) paintDabs(nx, ny, nr, dist);
-      else line(x, y, nx, ny, size);
-      ctx.restore();
-      x = nx;
-      y = ny;
-      radius = nr;
-      travelled += dist;
-      idle = 0;
-      lastTime = now;
-    }
-    function hold(ms = 35) {
-      if (!active || (!stamp && !fine) || type === 'eraser' || idle >= 1450) return false;
-      const duration = clamp(+ms || 0, 0, 120);
-      if (!duration) return false;
-      idle += duration;
-      prepare();
-      if (type === 'spray') {
-        const load = (duration / 37) * Math.exp(-idle / 540);
-        dab(x, y, radius, load);
-      } else {
-        if (idle < 380) dab(x, y, radius * (1 + (0.12 * ink * idle) / 380), duration / 45);
-        const delay = 345 - 220 * drips;
-        if (drips && idle > delay) {
-          if (!hanging) hanging = drip(x, y, radius, true);
-          const t = clamp((idle - delay) / 1000, 0, 1);
-          if (hanging.progress < 1) grow(hanging, Math.pow(t, 0.8), t === 1);
-        }
-      }
-      ctx.restore();
-      return true;
-    }
-    function end() {
-      if (!active) return;
-      if (hanging) {
-        prepare();
-        finishDrip();
-        ctx.restore();
-      }
-      active = false;
-    }
-    return { start, move, hold, end };
   }
-  window.GraffitiBrushes = { create };
+
+  function bristles(g, points, r, texture, seed) {
+    const rnd = random(seed);
+    let previous,
+      width,
+      length = 0;
+    const track = [];
+    function add(p) {
+      const d = previous ? dist(previous, p) : 0;
+      const speed = previous ? d / Math.max(p.t - previous.t, 0.25) : 1;
+      const target = r * (0.35 + 0.68 / (1 + 0.34 * speed ** 1.35)) * (2 * p.p) ** 0.72;
+      width = Math.max(0.48, previous ? mix(width, target, 1 - Math.exp(-d / (4 + 0.56 * r))) : target);
+      previous = p;
+      length += d;
+      track.push({ x: p.x, y: p.y, r: width, phase: length / (5 + r * 0.84) });
+    }
+    // Sparse mouse events and ruler segments still need intermediate samples
+    // for flex and pressure, without changing the speed of the brush.
+    add(points[0]);
+    for (let i = 1; i < points.length; i++) {
+      const a = points[i - 1],
+        b = points[i];
+      const steps = Math.ceil(dist(a, b) / clamp(r * 0.42, 4, 12));
+      for (let j = 1; j < steps; j++) {
+        const t = j / steps;
+        add({ x: mix(a.x, b.x, t), y: mix(a.y, b.y, t), p: mix(a.p, b.p, t), t: mix(a.t, b.t, t) });
+      }
+      add(b);
+    }
+    const grain = texture * Math.min(1, r / 3);
+    g.fill(ribbon(track, 1 - grain * 0.33));
+    if (!grain) return;
+    // Each group of hairs follows the same trajectory with an independent
+    // offset and flex. A single path per hair avoids dotted joins.
+    const n = Math.ceil((18 + Math.min(88, r * 2.1)) * (0.6 + 0.55 * grain));
+    for (let i = 0; i < n; i++) {
+      const a = ((i + rnd()) / n) * TAU;
+      const edge = rnd() ** 1.8;
+      const spread = 1 - grain * 0.38 + edge * grain * 0.55;
+      const u = Math.cos(a) * spread,
+        v = Math.sin(a) * spread;
+      const offset = rnd() * TAU,
+        freq = 0.58 + rnd() * 0.82;
+      const strand = new Path2D();
+      for (const p of track) {
+        const flex = Math.cos(p.phase * freq + offset);
+        const lift = edge * 0.27 * Math.max(0, Math.sin(p.phase * 1.41 + a + offset)) ** 2;
+        const f = p.r * (1 + grain * (0.06 * flex + 0.035 * Math.sin(2.2 * p.phase + a) - lift));
+        const bend = grain * p.r * Math.sin(p.phase + offset) * 0.042;
+        strand.lineTo(p.x + u * f - v * bend, p.y + v * f + u * bend);
+      }
+      const size = clamp(Math.sqrt(r / 17), 0.4, 1.9);
+      stroke(
+        g,
+        strand,
+        size * (0.62 + rnd() * 2.05) * (1 - 0.59 * edge),
+        (0.52 + rnd() * 0.48) * (1 - edge * 0.54),
+      );
+    }
+  }
+
+  // Dab positions are a function of distance, never of the device's event rate.
+  function sample(points, pitch, visit) {
+    let a = points[0],
+      next = pitch;
+    visit(a.x, a.y, a.p, a.t, true);
+    for (let i = 1; i < points.length; i++) {
+      const b = points[i],
+        d = dist(a, b);
+      for (; next <= d; next += pitch) {
+        const k = next / d;
+        visit(mix(a.x, b.x, k), mix(a.y, b.y, k), mix(a.p, b.p, k), mix(a.t, b.t, k), false);
+      }
+      next -= d;
+      a = b;
+    }
+  }
+  function jet(color, r, hard) {
+    const n = clamp(Math.ceil(r * 3.5), 48, 512),
+      m = n / 2;
+    const stamp = document.createElement('canvas');
+    stamp.width = stamp.height = n;
+    const g = stamp.getContext('2d'),
+      gradient = g.createRadialGradient(m, m, 0, m, m, m);
+    const core = 0.83 * hard ** 2;
+    for (let i = 0; i <= 40; i++) {
+      const t = i / 40;
+      const a = (1 - t * t * (3 - 2 * t)) ** (1.2 + 1.55 * (1 - hard));
+      gradient.addColorStop(mix(core, 1, t), 'rgba(0,0,0,' + a + ')');
+    }
+    g.fillStyle = gradient;
+    g.fillRect(0, 0, n, n);
+    g.globalCompositeOperation = 'source-in';
+    g.fillStyle = color;
+    g.fillRect(0, 0, n, n);
+    return stamp;
+  }
+
+  // Pre-render several independent bursts into a small atlas. Reuse them on
+  // subsequent frames rather than rasterizing thousands of specks on every
+  // mouse move. Only the most recent nozzle is cached, bounded to ~4 MP.
+  let cachedNozzle;
+  function nozzle(color, r, hard, scatter) {
+    const key = [color, r, hard, scatter].join('/');
+    if (cachedNozzle?.key === key) return cachedNozzle;
+    const core = jet(color, r, hard),
+      fine = r < 2.5;
+    const reach = scatter ? 1.08 + hard * 0.22 + scatter * 1.12 : 1.02;
+    const width = 2 * (reach * r + 3);
+    const cols = scatter ? (width > 400 ? 3 : 5) : 1;
+    const n = Math.min(Math.floor(2048 / cols), Math.ceil(width * 2.1));
+    const sheet = document.createElement('canvas');
+    sheet.width = sheet.height = n * cols;
+    const g = sheet.getContext('2d'),
+      dust = random(1485827);
+    const scale = clamp(Math.sqrt(r / 22), 0.44, 1.9);
+    const flow = 0.17 + hard * 0.41;
+    for (let k = 0; k < cols ** 2; k++) {
+      g.save();
+      g.translate(((k % cols) + 0.5) * n, (Math.floor(k / cols) + 0.5) * n);
+      g.scale(n / width, n / width);
+      if (!fine) {
+        g.globalAlpha = flow;
+        g.drawImage(core, -r, -r, r * 2, r * 2);
+      }
+      g.fillStyle = color;
+      const count = Math.floor(scatter * (1.2 + r * 3.1) + dust());
+      for (let j = 0; j < count; j++) {
+        const a = TAU * dust(),
+          f = dust() ** 2.25;
+        const d = r * (0.55 + 0.22 * hard + (0.4 + scatter * 1.12) * f);
+        const size = scale * (0.23 + 0.64 * dust() ** 3) * (dust() < 0.021 ? 1.96 : 1);
+        g.globalAlpha = (0.24 + 0.73 * dust()) * (1 - 0.66 * f);
+        g.beginPath();
+        g.arc(Math.cos(a) * d, Math.sin(a) * d, size, 0, TAU);
+        g.fill();
+      }
+      g.restore();
+    }
+    cachedNozzle = { key, sheet, n, cols, width, core, flow };
+    return cachedNozzle;
+  }
+  function aerosol(g, points, r, hard, scatter, stamp, seed) {
+    const rnd = random(seed);
+    const { sheet, n, cols, width, core, flow } = stamp;
+    const fine = r < 2.5;
+    if (fine)
+      roundTip(g, points, polyline(points), Math.max(1, 2 * r * (0.58 + hard * 0.42)), 0.71 + 0.29 * hard);
+    let index = 0;
+    function dab(x, y, p, time, first, load = 1) {
+      const factor = 0.69 + p * 0.62,
+        rad = r * factor;
+      if (first && !fine) {
+        g.globalAlpha = (0.53 + hard * 0.42 - flow) / (1 - flow);
+        g.drawImage(core, x - rad, y - rad, rad * 2, rad * 2);
+      }
+      const d = width * factor,
+        jitter = rad * scatter * 0.038;
+      index = (index + 1 + Math.floor(rnd() * (cols ** 2 - 1))) % cols ** 2;
+      g.globalAlpha = load;
+      g.drawImage(
+        sheet,
+        (index % cols) * n,
+        Math.floor(index / cols) * n,
+        n,
+        n,
+        x - d / 2 + (rnd() - 0.5) * jitter,
+        y - d / 2 + (rnd() - 0.5) * jitter,
+        d,
+        d,
+      );
+    }
+    sample(points, Math.max(0.85, r * 0.158), dab);
+    for (const p of points) {
+      for (let ms = 0; ms < p.hold; ms += 32) {
+        dab(p.x, p.y, p.p, p.t, false, Math.min(1, (p.hold - ms) / 32) * Math.exp(-ms / 680));
+      }
+    }
+  }
+
+  function squeeze(g, points, r, ink, drips, seed) {
+    const drops = [],
+      rnd = random(seed),
+      // A pause must keep its original shape as the stroke grows past it.
+      heldRandom = random(seed ^ 0x724db3c1),
+      speck = random(seed ^ 0xd39a6d4b);
+    const radius = (p) => Math.max(0.5, r * (0.67 + p * 0.66) * (0.83 + ink * 0.2));
+    const track = points.map((p) => ({ ...p, r: radius(p.p) }));
+    // Soaked felt leaves a dense centre, a thin wet rim and a few satellites.
+    const core = ribbon(track);
+    g.globalAlpha = Math.min(1, 0.5 + ink * 0.65);
+    g.fill(core);
+    if (r >= 2) {
+      stroke(g, core, Math.min(2.2, r * 0.105), 0.12 + ink * 0.24);
+      sample(points, Math.max(1.1, 0.28 * r), (x, y, p) => {
+        const rad = radius(p);
+        const n = Math.floor(speck() + ink * (0.54 + rad * 0.092));
+        for (let j = 0; j < n; j++) {
+          const theta = TAU * speck(),
+            d = rad * (0.96 + 0.69 * speck() ** 4);
+          const sz = Math.min(rad * 0.11, 0.27 + Math.sqrt(rad) * 0.33 * speck() ** 2);
+          g.globalAlpha = (0.49 + 0.51 * speck()) * (0.3 + 0.7 * ink);
+          g.beginPath();
+          g.arc(x + Math.cos(theta) * d, y + Math.sin(theta) * d, sz, 0, TAU);
+          g.fill();
+        }
+      });
+    }
+    function drop(x, y, rad, time, held) {
+      const nextValue = held ? heldRandom : rnd;
+      const width = Math.max(0.55, rad ** 0.74 * (0.143 + 0.253 * nextValue()) * (0.72 + 0.45 * ink));
+      const reach = Math.min(270, 11 + 6.25 * rad ** 0.94);
+      const run =
+        reach * (0.37 + drips) * (0.4 + ink * 0.7) * (held ? 1.42 : 0.21 + 1.13 * nextValue() ** 1.62);
+      const length = run + 0.57 * rad;
+      drops.push({
+        x: x + (nextValue() - 0.5) * rad * (held ? 0.65 : 1.32),
+        y: y + rad * 0.53,
+        width,
+        length,
+        root: 0.18 * rad + 1.62 * width,
+        phase: TAU * nextValue(),
+        tilt: (nextValue() - 0.5) * 0.049,
+        born: time + (held ? 0 : 25 + nextValue() * 95),
+        duration: clamp(470 + Math.sqrt(length) * (84 + 55 * nextValue()), 620, 2900),
+        alpha: Math.min(1, 0.56 + 0.54 * ink),
+      });
+    }
+    if (drips) {
+      const interval = () => ((14 + r * 3.3) * (0.56 + 0.99 * rnd())) / (drips * (0.56 + 0.55 * ink));
+      let next = interval() * (0.12 + 0.34 * rnd());
+      for (let i = 1; i < points.length; i++) {
+        const a = track[i - 1],
+          b = track[i],
+          d = dist(a, b);
+        for (; next <= d; next += interval()) {
+          const t = next / d;
+          drop(mix(a.x, b.x, t), mix(a.y, b.y, t), mix(a.r, b.r, t), mix(a.t, b.t, t), false);
+        }
+        next -= d;
+      }
+    }
+    for (const p of track) {
+      if (!p.hold) continue;
+      g.beginPath();
+      g.arc(p.x, p.y, p.r * (1 + 0.155 * ink * Math.min(1, p.hold / 430)), 0, TAU);
+      g.globalAlpha = Math.min(1, 0.56 + ink * 0.6);
+      g.fill();
+      const delay = 285 - 180 * drips;
+      if (drips && p.hold >= delay) drop(p.x, p.y, p.r, p.t + 65 + delay, true);
+    }
+    return drops;
+  }
+
+  // Rebuild the liquid front from its age, never from a count of frames.
+  // The meniscus moves with the bead instead of stamping a row of circles.
+  function paintDrops(g, drops, color, now = Infinity) {
+    g.save();
+    g.fillStyle = color;
+    for (const d of drops) {
+      if (now <= d.born) continue;
+      const t = Math.min(1, (now - d.born) / d.duration);
+      const run = d.length * (t * t * (3 - 2 * t) * 0.62 + (1 - (1 - t) ** 2.3) * 0.38);
+      const w = d.width,
+        wave = Math.min(1.75, 0.22 + w * 0.31);
+      const x = (s) =>
+        d.x + d.tilt * s + wave * (Math.sin(d.phase + s * 0.085) + 0.28 * Math.cos(s * 0.18 + d.phase));
+      const width = (s) =>
+        w *
+        (0.89 - 0.12 * (s / d.length) + 0.046 * Math.sin(d.phase + s * 0.35) + 1.9 * Math.exp(-s / d.root));
+      const tipX = x(run),
+        tipY = d.y + run;
+      const bead = w * (1.63 + 0.24 * Math.sin(Math.PI * t));
+      const neck = Math.max(0, run - 2.4 * bead);
+      const n = Math.max(1, Math.ceil(neck / 2.6));
+      g.globalAlpha = d.alpha;
+      g.beginPath();
+      for (let i = 0; i <= n; i++) {
+        const s = (neck * i) / n;
+        g.lineTo(x(s) - width(s), d.y + s);
+      }
+      g.bezierCurveTo(x(neck) - width(neck), tipY - bead, tipX - bead, tipY - bead, tipX - bead, tipY);
+      g.ellipse(tipX, tipY, bead, bead * 1.22, 0, Math.PI, 0, true);
+      g.bezierCurveTo(
+        tipX + bead,
+        tipY - bead,
+        x(neck) + width(neck),
+        tipY - bead,
+        x(neck) + width(neck),
+        d.y + neck,
+      );
+      for (let i = n; i >= 0; i--) {
+        const s = (neck * i) / n;
+        g.lineTo(x(s) + width(s), d.y + s);
+      }
+      g.closePath();
+      g.fill();
+    }
+    g.restore();
+  }
+
+  // Concentric full paths give a speed-independent feather, including turns
+  // and end caps. The alphas integrate to a smooth falloff and a clean centre.
+  function round(g, points, r, soft) {
+    const path = polyline(points);
+    if (!soft || r < 1) {
+      roundTip(g, points, path, r * 2);
+      return;
+    }
+    const n = clamp(Math.ceil(r * soft * 1.55), 8, 64);
+    let last = 0;
+    for (let i = 1; i <= n; i++) {
+      const t = i / n,
+        alpha = t * t * (3 - 2 * t);
+      roundTip(
+        g,
+        points,
+        path,
+        Math.max(0.8, r * 2 * (1 - ((i - 0.5) / n) * soft)),
+        (alpha - last) / (1 - last),
+      );
+      last = alpha;
+    }
+  }
+
+  function create(type, s, color) {
+    const r = clamp(s.size, 1, 240) / 2;
+    const seed = (s.seed ?? Math.random() * 4294967296) >>> 0;
+    const stamp = type === 'spray' ? nozzle(color, r, s.hardness / 100, s.scatter / 100) : null;
+    // Replaying the same input (live stabilizer, high-resolution commit,
+    // settings preview) must yield identical texture and droplet locations.
+    return (g, points) => {
+      g.save();
+      g.globalAlpha = 1;
+      g.fillStyle = g.strokeStyle = color;
+      g.lineCap = g.lineJoin = 'round';
+      let drops = [];
+      if (type === 'marker') marker(g, points, r, (s.angle * Math.PI) / 180, s.texture / 100, seed);
+      else if (type === 'brush') bristles(g, points, r, s.texture / 100, seed);
+      else if (type === 'spray') aerosol(g, points, r, s.hardness / 100, s.scatter / 100, stamp, seed);
+      else if (type === 'squeeze') drops = squeeze(g, points, r, s.ink / 100, s.drips / 100, seed);
+      else round(g, points, r, (s.softness || 0) / 100);
+      g.restore();
+      return drops;
+    };
+  }
+  window.GraffitiBrushes = { create, paintDrops };
 })();

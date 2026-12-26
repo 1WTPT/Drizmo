@@ -20,7 +20,7 @@ jobs:
           if ($html -match 'MANROPE_CYR|MANROPE_LAT|/\*CSS\*/|<!--SCRIPTS-->|<!--CREDIT-->') {
             throw 'Unresolved template markers'
           }
-          if ([regex]::Matches($html, '<script>').Count -ne 7 -or
+          if ([regex]::Matches($html, '<script>').Count -ne 9 -or
               [regex]::Matches($html, 'data:image/webp;base64,UklGR').Count -ne 6 -or
               [regex]::Matches($html, 'data:font/woff2;base64,d09GMg').Count -ne 2) {
             throw 'Incomplete script, image or font bundle'
@@ -42,6 +42,19 @@ jobs:
               [BitConverter]::ToUInt16($exe, $pe + 4) -ne 0x8664) {
             throw 'Expected a Windows x64 executable'
           }
+      - name: Check painting, gestures, export and project round trips
+        shell: pwsh
+        env:
+          TEST_BROWSER: chrome
+        run: |
+          $prefix = Join-Path $env:RUNNER_TEMP 'drizmo-tests'
+          npm.cmd install --prefix "$prefix" --no-save --no-package-lock --no-audit --no-fund --ignore-scripts playwright-core@1.66.1
+          if ($LASTEXITCODE) { throw 'Cannot install the UI test driver' }
+          $env:NODE_PATH = Join-Path $prefix 'node_modules'
+          node tests/brushes.cjs
+          if ($LASTEXITCODE) { throw 'Brush tests failed' }
+          node tests/editor.cjs
+          if ($LASTEXITCODE) { throw 'Editor tests failed' }
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: Drizmo

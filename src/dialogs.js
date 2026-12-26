@@ -26,7 +26,7 @@ document.addEventListener('pointerover', (e) => {
     const x = isRail ? r.right + 14 : r.x + (r.width - tip.offsetWidth) / 2;
     const y = isRail
       ? r.y + (r.height - tip.offsetHeight) / 2
-      : r.bottom + tip.offsetHeight > innerHeight - 15 || el.closest('#colors')
+      : r.bottom + tip.offsetHeight > innerHeight - 15 || el.closest('#bottom')
         ? r.y - tip.offsetHeight - 10
         : r.bottom + 8;
     tip.style.left = clamp(x, 8, innerWidth - tip.offsetWidth - 8) + 'px';
@@ -134,8 +134,7 @@ function modal(title, html, go = null, cb = null) {
 dialog.addEventListener('click', (e) => {
   if (e.target !== dialog) return;
   const r = dialog.getBoundingClientRect();
-  if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom)
-    dialog.close();
+  if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) dialog.close();
 });
 function layerMenu(b, l) {
   const i = project.layers.indexOf(l),
@@ -279,10 +278,7 @@ function newDialog() {
   }
   function matchSize() {
     for (const el of $('presets').children)
-      el.classList.toggle(
-        'chosen',
-        el.dataset.w === $('width').value && el.dataset.h === $('height').value,
-      );
+      el.classList.toggle('chosen', el.dataset.w === $('width').value && el.dataset.h === $('height').value);
   }
   matchSize();
   $('width').oninput = $('height').oninput = matchSize;
@@ -519,12 +515,13 @@ async function openAny(file) {
 function help() {
   modal(
     'Быстрый старт',
-    '<p>Рисуйте на верхнем слое. Нажмите на глаз рядом со слоем «Пример», чтобы спрятать граффити. Нажмите на материал в разделе «Холст», чтобы сменить фон.</p><p>Нажмите на «Баллончик», чтобы выбрать насадку. Удерживайте сквиззер для длинного подтёка. Пером ставьте точки и тяните их для изгиба. Нажмите на первую точку, чтобы замкнуть контур.</p><div class="keys">' +
+    '<p>Рисуйте на верхнем слое. Нажмите на глаз рядом со слоем «Пример», чтобы спрятать граффити. Нажмите на материал в разделе «Холст», чтобы сменить фон.</p><p>Выберите «Плавно», чтобы сгладить изгибы, или «Прямая», чтобы соединить две точки. Удерживайте сквиззер для длинного подтёка. Последние четыре цвета остаются рядом с палитрой.</p><div class="keys">' +
       [
         ['Прямая линия', 'Shift + штрих'],
-        ['Взять цвет', 'Alt + клик'],
+        ['Шаг угла 15°', 'Ctrl на прямой'],
+        ['Взять цвет', 'Alt + клик · I'],
         ['Размер кисти', '[ и ]'],
-        ['Переместить холст', 'Пробел + мышь'],
+        ['Переместить холст', 'Правая кнопка мыши'],
         ['Масштаб', 'Колесо'],
         ['Вписать холст', '0'],
         ['Отмена и повтор', 'Ctrl Z / Ctrl Y'],
