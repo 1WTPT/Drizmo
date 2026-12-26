@@ -3,7 +3,13 @@
 </p>
 
 <p align="center">
-  <a href="#быстрый-старт"><strong>Быстрый старт</strong></a> &nbsp; · &nbsp;
+  <a href="https://github.com/1WTPT/Drizmo/releases/latest/download/Drizmo.exe"><strong>Скачать для Windows x64</strong></a> &nbsp; · &nbsp;
+  <a href="https://github.com/1WTPT/Drizmo/releases/latest/download/Drizmo.html">Версия для браузера</a> &nbsp; · &nbsp;
+  <a href="https://github.com/1WTPT/Drizmo/releases">Все версии</a>
+</p>
+
+<p align="center">
+  <a href="#быстрый-старт">Быстрый старт</a> &nbsp; · &nbsp;
   <a href="docs/guide.md">Инструменты</a> &nbsp; · &nbsp;
   <a href="docs/guide.md#горячие-клавиши">Горячие клавиши</a> &nbsp; · &nbsp;
   <a href="CONTRIBUTING.md">Сборка и разработка</a>

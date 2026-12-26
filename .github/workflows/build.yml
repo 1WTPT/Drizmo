@@ -66,4 +66,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$env:GITHUB_REF_NAME" dist/Drizmo.exe --repo "$env:GITHUB_REPOSITORY" --verify-tag --generate-notes
+          $checksums = foreach ($name in 'Drizmo.exe', 'Drizmo.html') {
+            $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath "dist/$name").Hash.ToLowerInvariant()
+            "$hash  $name"
+          }
+          $checksums | Set-Content -LiteralPath dist/SHA256SUMS.txt -Encoding ascii
+          gh release create "$env:GITHUB_REF_NAME" dist/Drizmo.exe dist/Drizmo.html dist/SHA256SUMS.txt --repo "$env:GITHUB_REPOSITORY" --verify-tag --generate-notes
