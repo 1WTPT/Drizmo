@@ -1,0 +1,37 @@
+name: Сообщить об ошибке
+description: Опишите, что произошло в редакторе и как это повторить.
+title: "[Ошибка] "
+body:
+  - type: dropdown
+    id: edition
+    attributes:
+      label: Где возникла ошибка?
+      options:
+        - Приложение для Windows
+        - Браузерная версия
+        - Сборка из исходников
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Версия и окружение
+      placeholder: Drizmo 1.0, Windows 11, мышь
+  - type: textarea
+    id: steps
+    attributes:
+      label: Как повторить
+      description: Для проблем со штрихом укажите кисть и размер холста.
+      placeholder: |
+        1. Создаю квадратный холст.
+        2. Выбираю сквиззер.
+        3. Провожу линию и нажимаю Ctrl + Z.
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: Какой результат вы ожидали и что получили?
+      description: Можно приложить скриншот без личных данных.
+    validations:
+      required: true

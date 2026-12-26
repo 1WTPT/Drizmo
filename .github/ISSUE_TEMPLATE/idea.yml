@@ -1,0 +1,16 @@
+name: Предложить улучшение
+description: Поделитесь идеей для инструментов или интерфейса.
+title: "[Идея] "
+body:
+  - type: textarea
+    id: usecase
+    attributes:
+      label: Что хочется сделать в Drizmo?
+      placeholder: Например, быстро вернуться к трём любимым цветам после смены проекта.
+    validations:
+      required: true
+  - type: textarea
+    id: interaction
+    attributes:
+      label: Как это могло бы работать?
+      description: Можно описать последовательность действий или приложить эскиз.
