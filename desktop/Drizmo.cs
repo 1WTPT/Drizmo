@@ -14,6 +14,7 @@ using Microsoft.Web.WebView2.WinForms;
 [assembly: AssemblyProduct("Drizmo")]
 [assembly: AssemblyDescription("Граффити-студия")]
 [assembly: AssemblyVersion("1.1.0.0")]
+[assembly: AssemblyFileVersion("1.1.0.1")]
 
 internal static class Program
 {

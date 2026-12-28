@@ -12,3 +12,12 @@ Desktop.ini
 .DS_Store
 
 /node_modules/
+
+# Keep release keys and local signatures out of source archives.
+*.jks
+*.p12
+*.keystore
+*.dpapi
+keystore.properties
+*.apk
+*.aab

@@ -29,11 +29,13 @@ const brushes = {
   marker: ['Маркер', 'M', { size: 40, opacity: 100, angle: 135, texture: 25, mode: 'smooth', stability: 72 }],
   brush: ['Кисть', 'B', { size: 42, opacity: 100, texture: 46, mode: 'smooth', stability: 72 }],
   pen: ['Перо', 'P', { size: 14, opacity: 100 }],
+  fill: ['Заливка', 'G', { tolerance: 8, opacity: 100, allLayers: false }],
   eraser: ['Ластик', 'E', { size: 68, opacity: 100, softness: 0, mode: 'smooth', stability: 72 }],
   picker: ['Пипетка', 'I', {}],
   hand: ['Рука', 'H', {}],
 };
 const labels = {
+  tolerance: 'Допуск цвета',
   size: 'Размер',
   opacity: 'Непрозрачность',
   scatter: 'Распыление',
@@ -141,7 +143,9 @@ function setPrefs(p = {}) {
     settings[key] = { ...defaults };
     for (const k of Object.keys(defaults)) {
       const v = p.settings?.[key]?.[k];
-      if (k === 'mode') {
+      if (k === 'allLayers') {
+        settings[key][k] = v === true;
+      } else if (k === 'mode') {
         if (['free', 'smooth', 'line'].includes(v)) settings[key][k] = v;
         else if (p.settings?.[key]?.smooth === false) settings[key][k] = 'free';
       } else if (Number.isFinite(v)) settings[key][k] = clamp(Math.round(v), minFor(k), maxFor(k));
@@ -168,7 +172,13 @@ function changed(content = true) {
   change++;
   clearTimeout(pending);
   draftStatus('Сохраняем черновик…');
-  pending = setTimeout(saveDraft, 650);
+  pending = setTimeout(saveIdleDraft, 650);
+}
+function saveIdleDraft() {
+  // Never encode a layer bitmap in the middle of a drawing gesture.
+  // Explicit saves and window lifecycle events bypass this idle timer.
+  if (gesture?.paint) pending = setTimeout(saveIdleDraft, 450);
+  else saveDraft();
 }
 async function saveDraft() {
   clearTimeout(pending);
@@ -186,6 +196,7 @@ async function saveDraft() {
 }
 window.drizmoBeforeClose = async () => {
   if (!ready) return true;
+  if (pendingFill) await pendingFill;
   finishGesture();
   finishPath(true);
   return (
@@ -524,6 +535,15 @@ function slider(key, val, oninput, done = null) {
   return box;
 }
 function preview() {
+  if (tool === 'fill') {
+    const sample = $('inspector').querySelector('.fillSample');
+    if (sample) {
+      sample.style.color = ink;
+      for (const path of sample.querySelectorAll('[fill="currentColor"]'))
+        path.setAttribute('opacity', settings.fill.opacity / 100);
+    }
+    return;
+  }
   const can = $('preview');
   if (!can) return;
   const s = settings[tool],
@@ -587,6 +607,45 @@ function chooseCap(button) {
     'right',
   );
 }
+function fillInspector(box, s) {
+  const sample = dom('div', 'fillSample checkers');
+  sample.innerHTML =
+    '<svg viewBox="0 0 292 74" preserveAspectRatio="xMidYMid slice" aria-hidden="true">' +
+    '<path d="M-6 19 Q32 49 76 31 T152 29 T227 25 T298 25 V84 H-6Z" fill="currentColor"/>' +
+    '<path d="M-6 19 Q32 49 76 31 T152 29 T227 25 T298 25" fill="none" stroke="#101114" stroke-width="5"/>' +
+    '<path d="M143 8c0 3-5 6-5 10a5 5 0 0 0 10 0c0-4-5-7-5-10Z" fill="currentColor"/></svg>';
+  const controls = dom('div', 'controls');
+  for (const key of ['tolerance', 'opacity']) {
+    controls.append(
+      slider(key, s[key], (value) => {
+        s[key] = value;
+        preview();
+        changed(false);
+      }),
+    );
+  }
+  const toggle = dom('button', 'setting');
+  toggle.id = 'fillLayers';
+  toggle.setAttribute('role', 'switch');
+  toggle.innerHTML = '<span>' + icon('layers', 18) + 'Все видимые слои</span><i class="switch"></i>';
+  const hint = dom('p');
+  hint.className = 'fillHelp';
+  function sync() {
+    toggle.setAttribute('aria-checked', String(s.allLayers));
+    hint.textContent = s.allLayers
+      ? 'Границы берутся со всех видимых слоёв. Краска попадёт только на выбранный слой.'
+      : 'Нажмите внутри контура на выбранном слое. Увеличьте допуск, чтобы захватить похожие оттенки.';
+    window.DrizmoMobile?.refresh();
+  }
+  toggle.onclick = () => {
+    s.allLayers = !s.allLayers;
+    sync();
+    changed(false);
+  };
+  box.append(sample, controls, toggle, hint);
+  sync();
+  preview();
+}
 function renderInspector() {
   const box = $('inspector'),
     s = settings[tool],
@@ -625,6 +684,7 @@ function renderInspector() {
     renderPath();
     changed(false);
   };
+  if (tool === 'fill') return fillInspector(box, s);
   const c = dom('canvas');
   c.id = 'preview';
   const controls = dom('div', 'controls');
