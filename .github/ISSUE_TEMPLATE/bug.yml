@@ -8,6 +8,7 @@ body:
       label: Где возникла ошибка?
       options:
         - Приложение для Windows
+        - Приложение для Android
         - Браузерная версия
         - Сборка из исходников
     validations:
@@ -16,12 +17,12 @@ body:
     id: environment
     attributes:
       label: Версия и окружение
-      placeholder: Drizmo 1.0, Windows 11, мышь
+      placeholder: Drizmo 1.1, Android 14, модель телефона, стилус
   - type: textarea
     id: steps
     attributes:
       label: Как повторить
-      description: Для проблем со штрихом укажите кисть и размер холста.
+      description: Для проблем со штрихом укажите кисть, размер холста, число слоёв и примерную длительность штриха.
       placeholder: |
         1. Создаю квадратный холст.
         2. Выбираю сквиззер.

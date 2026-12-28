@@ -1,0 +1,885 @@
+/* The Android build has a lower thumb dock and two independent bottom sheets. */
+:root {
+  --bar: 58px;
+  --pad: 20px;
+  --row: 57px;
+  --gap: 15px;
+  --space: 11px;
+  --heading: 18px;
+  --preview: 68px;
+  --palette: 84px;
+  --bottom: calc(57px + 54px + var(--palette));
+  --dock: #1c1d20;
+}
+html,
+body {
+  overscroll-behavior: none;
+  -webkit-text-size-adjust: 100%;
+  height: 100%;
+}
+#main {
+  height: calc(100vh - var(--bar));
+  height: calc(100dvh - var(--bar));
+}
+body.loading .logo {
+  display: flex;
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  background: var(--bg);
+  z-index: 10;
+  align-items: center;
+  justify-content: center;
+  flex-direction: column;
+  gap: 14px;
+}
+body.loading .logo svg {
+  width: 60px;
+  height: 60px;
+}
+body.loading .logo::after {
+  content: 'Готовим холст…';
+  font-size: 14px;
+  color: #bbbcc2;
+}
+button:focus-visible {
+  outline-offset: 0;
+}
+header {
+  padding: 0 12px;
+  gap: 8px;
+}
+.logo span,
+.left .divider,
+.center,
+#help,
+#fullscreen,
+#mobilePanel,
+#mobileFit,
+#mobileUndo,
+#export span,
+#newProject span,
+#popup .menuitem kbd,
+#status,
+#rail hr {
+  display: none !important;
+}
+.logo svg {
+  width: 32px;
+  height: 32px;
+}
+.left {
+  flex: 1;
+  min-width: 0;
+  gap: 3px;
+}
+#project {
+  gap: 5px;
+  font-size: 14px;
+  max-width: calc(100% - 43px);
+  min-width: 0;
+  padding: 10px 3px 10px 5px;
+}
+.right {
+  gap: 0;
+}
+#export,
+#newProject,
+#undo,
+#redo {
+  height: 42px;
+  width: 42px;
+  padding: 0;
+  margin: 0;
+  border-radius: 12px;
+}
+#export {
+  margin-left: 5px;
+}
+#newProject {
+  box-shadow: none;
+  background: transparent;
+}
+#newProject svg,
+#undo svg,
+#redo svg,
+#export svg {
+  width: 21px;
+  height: 21px;
+}
+#area {
+  background-color: #121316;
+}
+#actions {
+  position: absolute;
+  top: 5px;
+  left: 10px;
+  right: 10px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  pointer-events: none;
+}
+#actions button {
+  pointer-events: auto;
+  min-height: 38px;
+  padding: 0 10px;
+  gap: 7px;
+  background: #212226f5;
+  border: 1px solid #ffffff0c;
+  color: #d9dade;
+  font-size: 12px;
+  font-weight: 700;
+  border-radius: 12px;
+}
+#actions #lineMode svg:last-child {
+  opacity: 0.75;
+  margin-left: -3px;
+}
+#lineMode small {
+  font-weight: 800;
+  font-size: 10px;
+}
+#actions #lineMode.straight:enabled {
+  background: var(--lime);
+  color: #17191a;
+}
+#wall .tile {
+  display: block;
+  width: 21px;
+  height: 21px;
+  border-radius: 5px;
+  overflow: hidden;
+}
+#wall .tile img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+#pathbar {
+  z-index: 1;
+  top: 3px;
+  left: 50%;
+  padding: 4px;
+}
+#area:has(#pathbar:not([hidden])) #actions {
+  visibility: hidden;
+}
+#board {
+  border-radius: 6px;
+}
+#quick,
+#bottom,
+#railSpace {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  width: auto;
+  top: auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: auto;
+  background: var(--dock);
+}
+#quick {
+  height: 57px;
+  bottom: calc(54px + var(--palette));
+  gap: 12px;
+  padding: 8px 13px;
+  border-top: 1px solid #323338;
+  border-radius: 20px 20px 0 0;
+}
+#editTool,
+#layerToggle {
+  height: 40px;
+  gap: 7px;
+  padding: 0 10px;
+  background: #303136;
+  border-radius: 11px;
+  font-weight: 700;
+  font-size: 13px;
+}
+#editTool svg {
+  color: var(--lime);
+}
+#quickSize {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex: 1;
+  min-width: 0;
+  max-width: 400px;
+}
+#quickSize button {
+  width: 44px;
+  height: 39px;
+  font-weight: 650;
+  font-size: 12px;
+}
+#quickSize input {
+  margin: 0;
+  min-width: 20px;
+  flex: 1;
+  height: 34px;
+}
+input[type='range']::-webkit-slider-thumb {
+  width: 18px;
+  height: 18px;
+}
+#layerToggle {
+  width: 45px;
+  position: relative;
+  overflow: visible;
+}
+#layerToggle small {
+  position: absolute;
+  top: 1px;
+  right: 2px;
+  border-radius: 8px;
+  background: var(--lime);
+  font-size: 10px;
+  font-weight: 800;
+  color: #131417;
+  min-width: 15px;
+  line-height: 15px;
+}
+#railSpace {
+  height: 54px;
+  bottom: var(--palette);
+}
+#rail,
+#colors {
+  flex-flow: row nowrap;
+  box-shadow: none;
+  background: transparent;
+  border: none;
+  border-radius: 0;
+  width: 100%;
+  max-width: 590px;
+  padding: 5px 9px;
+  gap: 1px;
+  justify-content: space-between;
+  align-items: center;
+  display: flex;
+}
+#rail button {
+  height: clamp(40px, 11.3vw, 50px);
+  width: min(10.3vw, 50px);
+  min-width: 0;
+  border-radius: 13px;
+}
+#rail svg {
+  width: 23px;
+  height: 23px;
+  stroke-width: 1.65;
+}
+#bottom {
+  height: var(--palette);
+  container-type: normal;
+  gap: clamp(9px, 3vw, 22px);
+  padding: 0 13px 6px;
+}
+#colors {
+  display: grid;
+  grid-template-columns: repeat(6, 1fr);
+  grid-template-rows: repeat(2, 36px);
+  gap: 0;
+  place-items: center;
+  flex: 1;
+  min-width: 0;
+  max-width: 375px;
+  padding: 0;
+}
+#colors .swatch {
+  width: clamp(21px, 6.6vw, 28px);
+  height: auto;
+}
+#colors .divider,
+#usedColors svg {
+  display: none;
+}
+#colors .swatch::before,
+.used::before {
+  content: '';
+  position: absolute;
+  inset: -5px;
+}
+#colors .swatch.picked::after {
+  inset: -4px;
+}
+#bottom #mix {
+  width: 37px;
+  height: 37px;
+  flex: none;
+}
+#bottom #mix svg {
+  width: 18px;
+  height: 18px;
+}
+#bottom #mix::before {
+  inset: 5px;
+}
+#bottom #mix.picked::after {
+  inset: -4px;
+}
+#colors .swatch:hover:enabled {
+  box-shadow: inset 0 0 0 1px #ffffff26;
+}
+#usedColors {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 9px;
+  padding: 8px;
+  border: 0;
+  background: #141518;
+  border-radius: 13px;
+  box-shadow: none;
+}
+#usedColors .used {
+  position: relative;
+  width: clamp(20px, 6vw, 25px);
+  height: auto;
+  aspect-ratio: 1;
+  border-radius: 6px;
+}
+#usedColors .used.empty {
+  background: #26272b;
+  box-shadow: inset 0 0 0 1px #ffffff0a;
+}
+#usedColors button.used[aria-pressed='true'] {
+  outline: 1.5px solid #eee;
+  outline-offset: 2px;
+}
+#inspector .modes button {
+  font-size: 13px;
+  height: 38px;
+}
+#inspector .strength {
+  gap: 16px;
+}
+#inspector .strength .value {
+  min-height: 33px;
+}
+#inspector .controls {
+  gap: 10px;
+}
+#inspector .guide {
+  margin-top: 14px;
+  gap: 11px;
+}
+#inspector .modeHint {
+  font-size: 13px;
+  min-height: 33px;
+}
+#tip {
+  display: none !important;
+}
+#toast {
+  z-index: 9;
+  bottom: calc(var(--bottom) + 10px);
+  width: max-content;
+  text-align: center;
+  max-width: 90%;
+  overflow-wrap: anywhere;
+}
+#backdrop {
+  z-index: 8 !important;
+}
+body.showPanel #backdrop {
+  display: block !important;
+  position: fixed;
+  inset: 0;
+  z-index: 8;
+  background: #0007;
+}
+aside {
+  display: none;
+  position: fixed;
+  left: 50%;
+  transform: translateX(-50%);
+  right: auto;
+  bottom: 0;
+  top: auto;
+  background: #1e1f22;
+  border-radius: 23px 23px 0 0;
+  border: 1px solid #ffffff13;
+  z-index: 9;
+  width: min(100vw, 520px);
+  max-height: calc(100vh - 16px);
+  max-height: calc(100dvh - 16px);
+  box-shadow: 0 -12px 42px #0004;
+  overflow: auto;
+}
+body.showPanel aside {
+  display: flex;
+}
+aside:before {
+  content: '';
+  display: block;
+  border-radius: 2px;
+  width: 40px;
+  height: 4px;
+  flex: none;
+  background: #525359;
+  margin: 10px auto 0;
+}
+aside section {
+  flex-shrink: 0;
+}
+.sheetDone {
+  flex: none;
+  position: sticky;
+  bottom: 12px;
+  min-height: 44px;
+  margin: 5px 18px 14px;
+  color: #151715;
+  background: var(--lime);
+  font-weight: 800;
+  font-size: 14px;
+  border-radius: 13px;
+  box-shadow: 0 12px 0 12px #1e1f22;
+}
+.sheetDone:hover:enabled {
+  color: black;
+  background: var(--lime);
+}
+[data-sheet='brush'] #layerSection,
+[data-sheet='brush'] #materialSection,
+[data-sheet='layers'] #inspector {
+  display: none;
+}
+[data-sheet='layers'] #layerSection {
+  flex: 0 0 auto;
+  border: 0;
+  min-height: 0;
+}
+#layers {
+  height: auto;
+  max-height: 39vh;
+  min-height: 0;
+  flex: none;
+}
+.layer {
+  height: 58px;
+}
+.layer .icon {
+  width: 39px;
+  height: 40px;
+}
+.layer .icon svg {
+  width: 20px;
+  height: 20px;
+}
+.layer .thumb {
+  width: 52px;
+  height: 38px;
+}
+#materialSection .heading {
+  display: none;
+}
+#material {
+  padding: 11px;
+  background: #2b2c31;
+}
+#material .sample {
+  height: 43px;
+}
+#inspector .setting,
+#inspector .slider,
+#inspector .slider label {
+  font-size: 14px;
+}
+#inspector .value {
+  min-height: 30px;
+  min-width: 65px;
+  font-size: 14px;
+}
+#inspector input[type='range'],
+#popup input[type='range'] {
+  height: 25px;
+  margin-top: 1px;
+}
+.heading .icon {
+  width: 39px;
+  height: 36px;
+}
+.setting {
+  min-height: 34px;
+}
+#popup {
+  z-index: 12;
+  max-height: calc(100vh - 18px);
+  max-height: calc(100dvh - 18px);
+}
+#popup .menuitem {
+  min-height: 43px;
+  font-size: 14px;
+}
+#popup .menuitem kbd {
+  font-size: 11px;
+}
+#popup:has(#pickerBox) {
+  left: 50% !important;
+  transform: translateX(-50%);
+}
+#pickerBox {
+  width: min(320px, 86vw);
+}
+#hue {
+  height: 23px;
+}
+#hue .pin {
+  height: 26px;
+}
+#sv {
+  height: 180px;
+}
+#recent .swatch {
+  width: 27px;
+}
+dialog {
+  width: min(450px, calc(100vw - 20px));
+  max-height: calc(100vh - 18px);
+  max-height: calc(100dvh - 18px);
+  padding: 18px;
+}
+dialog h2 {
+  font-size: 18px;
+}
+dialog input.field {
+  min-width: 0;
+  font-size: 16px;
+}
+dialog footer {
+  position: sticky;
+  bottom: 0;
+  background: #242529;
+  box-shadow: 0 12px 0 12px #242529;
+}
+dialog footer button {
+  flex-shrink: 1;
+  min-height: 42px;
+}
+dialog .tileImage {
+  height: clamp(48px, 8.5vh, 83px);
+}
+.touchHelp > div {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  margin: 15px 0;
+}
+.touchHelp svg {
+  color: var(--lime);
+  margin-top: 2px;
+}
+.touchHelp p {
+  margin: 4px 0 0;
+}
+@media (max-width: 359px) {
+  #bottom {
+    padding-inline: 8px;
+    gap: 8px;
+  }
+  #bottom #mix {
+    width: 32px;
+    height: 32px;
+  }
+  #usedColors {
+    padding: 7px;
+    gap: 8px;
+  }
+  #colors .swatch {
+    width: 20px;
+  }
+  #lineMode svg:first-child {
+    display: none;
+  }
+  header {
+    padding: 0 8px;
+    gap: 2px;
+  }
+  #undo,
+  #redo,
+  #newProject,
+  #export {
+    width: 36px;
+    height: 39px;
+  }
+  #quick {
+    gap: 7px;
+    padding: 7px 9px;
+  }
+  #editTool {
+    padding: 0 8px;
+    font-size: 12px;
+  }
+  #layerToggle {
+    width: 39px;
+  }
+  #actions button {
+    padding: 0 7px;
+    gap: 5px;
+    font-size: 11px;
+  }
+  #rail button {
+    width: 10.1vw;
+  }
+  #rail svg {
+    width: 21px;
+    height: 21px;
+  }
+}
+@media (orientation: landscape) and (max-height: 650px) {
+  :root {
+    --bar: 48px;
+    --bottom: 0px;
+    --gap: 12px;
+    --row: 52px;
+  }
+  #actions {
+    left: 108px;
+    right: 159px;
+    top: 2px;
+    justify-content: center;
+    gap: 10px;
+  }
+  #actions button {
+    min-height: 33px;
+  }
+  #quick {
+    right: 0;
+    left: auto;
+    bottom: 0;
+    top: 0;
+    flex-flow: column nowrap;
+    height: auto;
+    width: 149px;
+    border: 0;
+    border-radius: 0;
+    padding: 9px 8px;
+    gap: 4px;
+    justify-content: space-around;
+  }
+  #quickSize {
+    width: 100%;
+    flex-flow: column;
+    flex: none;
+    gap: 0;
+  }
+  #quickSize input {
+    flex: none;
+    height: 29px;
+    width: 92%;
+  }
+  #quickSize button {
+    height: 27px;
+  }
+  #editTool {
+    width: 100%;
+  }
+  #layerToggle {
+    width: 100%;
+    height: 38px;
+  }
+  #layerToggle:after {
+    content: 'Слои';
+  }
+  #railSpace {
+    left: 0;
+    top: 0;
+    right: auto;
+    width: 99px;
+    bottom: 0;
+    height: auto;
+  }
+  #rail {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 7px 3px;
+    padding: 6px;
+  }
+  #rail button {
+    height: min(43px, calc((100vh - var(--bar) - 42px) / 5));
+    width: 42px;
+  }
+  #rail button:last-child {
+    grid-column: span 2;
+    justify-self: center;
+    width: 100%;
+  }
+  #bottom {
+    bottom: 0;
+    right: 0;
+    left: auto;
+    width: 149px;
+    height: 145px;
+    display: grid;
+    grid-template-columns: 108px 30px;
+    grid-template-rows: 98px 40px;
+    gap: 0;
+    padding: 0 5px 5px;
+    align-content: end;
+  }
+  #quick {
+    bottom: 145px;
+  }
+  #colors {
+    height: 98px;
+    grid-area: 1 / 1 / 2 / 3;
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    grid-template-rows: repeat(3, 32px);
+    padding: 0;
+  }
+  #colors .swatch {
+    width: 23px;
+    height: 23px;
+  }
+  #colors .swatch::before {
+    inset: -4px;
+  }
+  #usedColors {
+    grid-area: 2 / 1;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 6px;
+    padding: 7px 5px;
+    justify-content: center;
+    border-radius: 9px;
+  }
+  #usedColors .used {
+    width: 19px;
+    height: 19px;
+    border-radius: 5px;
+  }
+  #bottom #mix {
+    grid-area: 2 / 2;
+    width: 25px;
+    height: 25px;
+    justify-self: end;
+  }
+  #bottom #mix::before {
+    inset: 4px;
+  }
+  #colors .swatch.picked::after {
+    inset: -3px;
+  }
+  #pathbar {
+    left: 46%;
+  }
+  #toast {
+    bottom: 10px;
+  }
+  #layers {
+    max-height: 47vh;
+  }
+  #popup .menuitem {
+    min-height: 37px;
+  }
+  #pickerBox {
+    width: 270px;
+  }
+  #sv {
+    height: 115px;
+  }
+  #hue {
+    margin: 9px 0;
+  }
+}
+@media (orientation: landscape) and (max-height: 360px) {
+  #editTool,
+  #layerToggle {
+    height: 33px;
+  }
+  #quick {
+    padding: 3px 8px;
+  }
+  #quickSize {
+    flex-flow: row;
+    gap: 5px;
+    min-height: 30px;
+  }
+  #quickSize input {
+    width: 70px;
+  }
+  #quickSize button {
+    width: 52px;
+  }
+  #actions {
+    gap: 3px;
+  }
+  #actions button {
+    font-size: 11px;
+    padding: 0 6px;
+  }
+}
+@media (orientation: landscape) and (max-width: 630px) {
+  #actions #wallName,
+  #actions #lineMode svg {
+    display: none;
+  }
+  #actions button {
+    font-size: 11px;
+    padding: 0 7px;
+  }
+  #actions {
+    gap: 5px;
+  }
+  #actions #lineMode svg:last-child {
+    display: block;
+  }
+}
+@media (min-width: 700px) and (min-height: 651px) {
+  #quick,
+  #bottom,
+  #railSpace {
+    width: 640px;
+    left: 50%;
+    transform: translateX(-50%);
+  }
+  #actions {
+    justify-content: center;
+    gap: 12px;
+    top: 8px;
+  }
+  #project {
+    font-size: 16px;
+  }
+  #newProject span,
+  #export span,
+  .logo span {
+    display: inline !important;
+  }
+  #newProject,
+  #export {
+    width: auto;
+    padding: 0 15px;
+  }
+}
+/* Keep both sliders and the layer switch within thumb reach in landscape. */
+@media (orientation: landscape) and (max-height: 465px) {
+  .fillSample {
+    display: none;
+  }
+  #inspector:has(.fillSample) .controls {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 20px;
+  }
+  #inspector:has(.fillSample) .slider label {
+    font-size: 13px;
+  }
+  #inspector:has(.fillSample) .value {
+    min-width: 53px;
+    padding: 0 4px;
+  }
+  #fillLayers {
+    margin-top: 4px;
+  }
+  #inspector .fillHelp {
+    line-height: 1.4;
+  }
+}

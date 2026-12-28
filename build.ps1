@@ -1,6 +1,6 @@
 #requires -Version 5.1
 [CmdletBinding()]
-param([switch] $WebOnly)
+param([switch] $WebOnly, [switch] $Android)
 
 $ErrorActionPreference = 'Stop'
 $src = Join-Path $PSScriptRoot 'src'
@@ -21,6 +21,10 @@ function Get-DrizmoAssetBase64([string] $FileName) {
 # Literal replacements keep JavaScript template strings and dollar signs intact.
 $html = Read-DrizmoSource 'template.html'
 $css = Read-DrizmoSource 'style.css'
+if ($Android) {
+    $css += "`n" + (Read-DrizmoSource 'mobile.css')
+    $htmlPath = Join-Path $dist 'Drizmo-mobile.html'
+}
 foreach ($marker in '/*CSS*/', '<!--SCRIPTS-->', '<!--CREDIT-->') {
     if (!$html.Contains($marker)) { throw "Missing template marker: $marker" }
 }
@@ -38,7 +42,9 @@ foreach ($name in 'concrete', 'brick', 'steel', 'paper', 'dark', 'demo') {
     $images[$name] = 'data:image/webp;base64,' + (Get-DrizmoAssetBase64 "$name.webp")
 }
 $imageData = ConvertTo-Json -InputObject $images -Compress
-$scripts = foreach ($name in 'icons', 'trajectory', 'brushes', 'storage', 'app', 'compositor', 'drawing', 'dialogs') {
+$modules = @('icons', 'trajectory', 'brushes', 'storage', 'app', 'compositor', 'fill', 'drawing', 'dialogs')
+if ($Android) { $modules += 'mobile' }
+$scripts = foreach ($name in $modules) {
     $code = Read-DrizmoSource "$name.js"
     if (!$code.Trim() -or $code -match '</script\b') { throw "Invalid inline script: $name.js" }
     "<script>`n$code`n</script>"
@@ -49,7 +55,7 @@ $html = $html.Replace('<!--SCRIPTS-->', "<script>const assets=$imageData;</scrip
 [IO.File]::WriteAllText($htmlPath, $html, [Text.UTF8Encoding]::new($false))
 Write-Output "Built $htmlPath"
 
-if (!$WebOnly) {
+if (!$WebOnly -and !$Android) {
     $desktopBuild = Join-Path $PSScriptRoot 'desktop/build.ps1'
     & $desktopBuild -HtmlPath $htmlPath -IconPath (Join-Path $assets 'Drizmo.ico') -OutPath (Join-Path $dist 'Drizmo.exe')
 }

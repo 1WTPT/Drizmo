@@ -96,7 +96,13 @@ function showPop(anchor, items, side = 'left', done = null) {
   pop.style.left = clamp(x, 9, innerWidth - w - 9) + 'px';
   pop.style.top = clamp(y, 9, innerHeight - h - 9) + 'px';
 }
-window.addEventListener('resize', closePop);
+window.addEventListener('resize', () => {
+  // Resizing for the on-screen keyboard must not dismiss a numeric slider input.
+  if (window.DrizmoMobile && ($('pickerBox') || pop.contains(document.activeElement))) {
+    pop.style.left = clamp(parseInt(pop.style.left), 9, innerWidth - pop.offsetWidth - 9) + 'px';
+    pop.style.top = clamp(parseInt(pop.style.top), 9, innerHeight - pop.offsetHeight - 9) + 'px';
+  } else closePop();
+});
 function modal(title, html, go = null, cb = null) {
   closePop();
   clearTip();
@@ -287,7 +293,8 @@ function newDialog() {
     materialGrid(mat, choose);
   };
   choose(mat);
-  $('name').select();
+  if (window.DrizmoMobile && innerWidth < innerHeight) $('presets').lastChild.click();
+  if (!window.DrizmoMobile) $('name').select();
 }
 function colorPopup(b) {
   const box = dom('div');
@@ -444,6 +451,7 @@ function exportDialog() {
 let fileVersion = 0,
   afterSave = null;
 function download(blob, name, ext) {
+  if (window.DrizmoFiles && window.DrizmoMobile) return DrizmoMobile.exportBlob(blob, name, ext);
   const url = URL.createObjectURL(blob),
     a = dom('a');
   a.href = url;
@@ -471,6 +479,8 @@ async function saveProject(name = project.name, next = null) {
   try {
     fileVersion = change;
     const file = await DrizmoStore.exportFile(snapshot());
+    if (window.DrizmoFiles && window.DrizmoMobile)
+      return DrizmoMobile.exportBlob(file, name, 'drizmo', next, fileVersion);
     if (chromeHost) afterSave = next;
     download(file, name, 'drizmo');
     if (!chromeHost && next) {
@@ -490,7 +500,7 @@ async function saveProject(name = project.name, next = null) {
 }
 async function openAny(file) {
   if (!file) return;
-  if (/\.drizmo$/i.test(file.name)) {
+  if (/\.drizmo$/i.test(file.name) || (window.DrizmoFiles && !file.type.startsWith('image/'))) {
     try {
       const doc = await DrizmoStore.importFile(file);
       needConfirm(async () => {
@@ -513,12 +523,14 @@ async function openAny(file) {
   }
 }
 function help() {
+  if (window.DrizmoMobile) return DrizmoMobile.help();
   modal(
     'Быстрый старт',
     '<p>Рисуйте на верхнем слое. Нажмите на глаз рядом со слоем «Пример», чтобы спрятать граффити. Нажмите на материал в разделе «Холст», чтобы сменить фон.</p><p>Выберите «Плавно», чтобы сгладить изгибы, или «Прямая», чтобы соединить две точки. Удерживайте сквиззер для длинного подтёка. Последние четыре цвета остаются рядом с палитрой.</p><div class="keys">' +
       [
         ['Прямая линия', 'Shift + штрих'],
         ['Шаг угла 15°', 'Ctrl на прямой'],
+        ['Заливка области', 'G, затем клик'],
         ['Взять цвет', 'Alt + клик · I'],
         ['Размер кисти', '[ и ]'],
         ['Переместить холст', 'Правая кнопка мыши'],
@@ -559,6 +571,7 @@ function projectMenu() {
 }
 function mobileClose() {
   document.body.classList.remove('showPanel');
+  document.body.removeAttribute('data-sheet');
 }
 $('mobilePanel').onclick = () => document.body.classList.toggle('showPanel');
 $('backdrop').onclick = mobileClose;

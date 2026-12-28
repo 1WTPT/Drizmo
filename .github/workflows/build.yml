@@ -1,87 +1,47 @@
-name: Build Drizmo
+name: Build Drizmo for Android
 
-on: [push, pull_request]
+on:
+  push:
+    branches: [android]
+  pull_request:
+    branches: [android]
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
-  build:
-    runs-on: windows-latest
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Check standalone HTML with Windows PowerShell
-        shell: powershell
+      - name: Prepare Android SDK
         run: |
-          .\build.ps1 -WebOnly
-          $html = [IO.File]::ReadAllText((Resolve-Path 'dist/Drizmo.html').Path)
-          if ($html -match 'MANROPE_CYR|MANROPE_LAT|/\*CSS\*/|<!--SCRIPTS-->|<!--CREDIT-->') {
-            throw 'Unresolved template markers'
-          }
-          if ([regex]::Matches($html, '<script>').Count -ne 9 -or
-              [regex]::Matches($html, 'data:image/webp;base64,UklGR').Count -ne 6 -or
-              [regex]::Matches($html, 'data:font/woff2;base64,d09GMg').Count -ne 2) {
-            throw 'Incomplete script, image or font bundle'
-          }
-          "html_hash=$((Get-FileHash 'dist/Drizmo.html').Hash)" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
-        id: web
-      - name: Build Windows x64 executable with PowerShell 7
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36.1" "build-tools;36.0.0"
+      - name: Assemble both APKs and run Android Lint
+        run: ./android/gradlew -p android --no-daemon assembleDebug assembleRelease lintDebug lintRelease
+      - name: Bundle the shared editor with PowerShell
         shell: pwsh
-        env:
-          WEB_HASH: ${{ steps.web.outputs.html_hash }}
         run: |
-          .\build.ps1
-          if ((Get-FileHash 'dist/Drizmo.html').Hash -ne $env:WEB_HASH) {
-            throw 'Web builds differ between PowerShell versions'
-          }
-          $exe = [IO.File]::ReadAllBytes((Resolve-Path 'dist/Drizmo.exe').Path)
-          $pe = [BitConverter]::ToInt32($exe, 60)
-          if ([BitConverter]::ToUInt32($exe, $pe) -ne 0x4550 -or
-              [BitConverter]::ToUInt16($exe, $pe + 4) -ne 0x8664) {
-            throw 'Expected a Windows x64 executable'
-          }
-      - name: Check painting, gestures, export and project round trips
-        shell: pwsh
+          ./build.ps1 -WebOnly
+          ./build.ps1 -Android
+      - name: Compare bundled pages and test drawing, gestures and file exchange
         env:
           TEST_BROWSER: chrome
         run: |
-          $prefix = Join-Path $env:RUNNER_TEMP 'drizmo-tests'
-          npm.cmd install --prefix "$prefix" --no-save --no-package-lock --no-audit --no-fund --ignore-scripts playwright-core@1.66.1
-          if ($LASTEXITCODE) { throw 'Cannot install the UI test driver' }
-          $env:NODE_PATH = Join-Path $prefix 'node_modules'
+          set -eo pipefail
+          unzip -p android/app/build/outputs/apk/release/app-release-unsigned.apk assets/index.html | cmp - dist/Drizmo-mobile.html
+          npm install --no-save --no-package-lock --no-audit --no-fund --ignore-scripts playwright-core@1.66.1
+          node tests/android.cjs
+          node tests/strokes.cjs --android
+          node tests/fill.cjs --android
           node tests/brushes.cjs
-          if ($LASTEXITCODE) { throw 'Brush tests failed' }
           node tests/editor.cjs
-          if ($LASTEXITCODE) { throw 'Editor tests failed' }
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: Drizmo
-          path: |
-            dist/Drizmo.html
-            dist/Drizmo.exe
+          name: Drizmo-Android-unsigned
+          path: android/app/build/outputs/apk/release/app-release-unsigned.apk
           if-no-files-found: error
-
-  release:
-    needs: build
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
-    runs-on: windows-latest
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: Drizmo
-          path: dist
-      - name: Publish the tagged Windows build
-        shell: pwsh
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          $checksums = foreach ($name in 'Drizmo.exe', 'Drizmo.html') {
-            $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath "dist/$name").Hash.ToLowerInvariant()
-            "$hash  $name"
-          }
-          $checksums | Set-Content -LiteralPath dist/SHA256SUMS.txt -Encoding ascii
-          gh release create "$env:GITHUB_REF_NAME" dist/Drizmo.exe dist/Drizmo.html dist/SHA256SUMS.txt --repo "$env:GITHUB_REPOSITORY" --verify-tag --generate-notes

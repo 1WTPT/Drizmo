@@ -1,0 +1,91 @@
+import groovy.json.JsonOutput
+
+plugins {
+    id 'com.android.application'
+}
+
+android {
+    namespace = 'app.drizmo.editor'
+    enableKotlin = false
+    compileSdk {
+        version = release(36) { minorApiLevel = 1 }
+    }
+
+    defaultConfig {
+        applicationId = 'app.drizmo.editor'
+        minSdk = 26
+        targetSdk = 36
+        versionCode = 5
+        versionName = '1.1.0'
+    }
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+}
+
+// The editor is shared with the desktop build. Generate a single offline page,
+// keeping the web sources, artwork and fonts outside Android's resource tree.
+@CacheableTask
+abstract class BundleEditor extends DefaultTask {
+    @InputDirectory @PathSensitive(PathSensitivity.RELATIVE)
+    abstract DirectoryProperty getSources()
+
+    @InputDirectory @PathSensitive(PathSensitivity.RELATIVE)
+    abstract DirectoryProperty getArtwork()
+
+    @OutputDirectory
+    abstract DirectoryProperty getOutputDir()
+
+    @TaskAction
+    void bundle() {
+        File src = sources.get().asFile
+        File assets = artwork.get().asFile
+        def read = { String name -> new File(src, name).getText('UTF-8') }
+        def encode = { String name ->
+            byte[] bytes = new File(assets, name).bytes
+            if (!bytes.length) throw new GradleException("Empty editor asset: $name")
+            Base64.encoder.encodeToString(bytes)
+        }
+        String html = read('template.html')
+        String css = read('style.css') + '\n' + read('mobile.css')
+        for (String token in ['/*CSS*/', '<!--CREDIT-->', '<!--SCRIPTS-->']) {
+            if (!html.contains(token)) throw new GradleException("Missing template marker: $token")
+        }
+        if (!css.contains('MANROPE_CYR') || !css.contains('MANROPE_LAT')) {
+            throw new GradleException('Font placeholders missing from style.css')
+        }
+        css = css.replace('MANROPE_CYR', encode('manrope-cyrillic.woff2'))
+                 .replace('MANROPE_LAT', encode('manrope-latin.woff2'))
+        String credits = new File(assets, 'credits.txt').getText('UTF-8')
+        def images = [:]
+        for (String name in ['concrete', 'brick', 'steel', 'paper', 'dark', 'demo']) {
+            images[name] = 'data:image/webp;base64,' + encode(name + '.webp')
+        }
+        def scripts = ['<script>const assets=' + JsonOutput.toJson(images) + ';</script>']
+        for (String name in ['icons', 'trajectory', 'brushes', 'storage', 'app', 'compositor', 'fill', 'drawing', 'dialogs', 'mobile']) {
+            String code = read(name + '.js')
+            if (!code.trim() || (code =~ /(?i)<\/script\b/).find()) {
+                throw new GradleException("Invalid inline script: $name.js")
+            }
+            scripts.add('<script>\n' + code + '\n</script>')
+        }
+        html = html.replace('/*CSS*/', css)
+                   .replace('<!--CREDIT-->', '<!--\n' + credits + '\n-->')
+                   .replace('<!--SCRIPTS-->', scripts.join('\n'))
+        File index = outputDir.file('index.html').get().asFile
+        index.parentFile.mkdirs()
+        index.setText(html, 'UTF-8')
+    }
+}
+
+androidComponents {
+    onVariants(selector().all()) { variant ->
+        def bundle = tasks.register("bundle${variant.name.capitalize()}Editor", BundleEditor) {
+            sources.set(rootProject.layout.projectDirectory.dir('../src'))
+            artwork.set(rootProject.layout.projectDirectory.dir('../assets'))
+        }
+        variant.sources.assets.addGeneratedSourceDirectory(bundle, { it.outputDir })
+    }
+}

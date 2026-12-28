@@ -10,6 +10,7 @@
     y: mix(a.y, b.y, t),
     p: mix(a.p, b.p, t),
     t: mix(a.t, b.t, t),
+    s: a.s == null ? undefined : mix(a.s, b.s, t),
   });
 
   function snap(a, b) {
@@ -92,7 +93,7 @@
       y += w[j] * ((i < j ? 2 * knots[0].y - a.y : a.y) + (i + j > n ? 2 * knots[n].y - b.y : b.y));
       p += w[j] * (a.p + b.p);
     }
-    return { x, y, p, t: q.t };
+    return { x, y, p, t: q.t, s: q.s };
   }
   function filter(knots, strength) {
     const n = knots.length - 1;
@@ -102,7 +103,13 @@
     return knots.map((q, i) => {
       if (!i || i === n) return q;
       const pt = convolve(knots, i, w);
-      return { x: mix(q.x, pt.x, blend), y: mix(q.y, pt.y, blend), p: mix(q.p, pt.p, blend * 0.52), t: q.t };
+      return {
+        x: mix(q.x, pt.x, blend),
+        y: mix(q.y, pt.y, blend),
+        p: mix(q.p, pt.p, blend * 0.52),
+        t: q.t,
+        s: q.s,
+      };
     });
   }
 
@@ -182,11 +189,27 @@
     return result;
   }
 
-  function trace(points, level, scale = 1) {
+  const unitAt = (scale) => 1 / Math.max(0.25, Math.min(scale, 3));
+
+  // Leave the part that can still change under the two smoothing kernels
+  // editable. Distances are in document space, independent of frame rate.
+  function reach(level, scale) {
+    if (!level) return 0;
+    const k = level / 100;
+    const step = Math.max(0.68, (0.92 + 2.5 * k * k) * unitAt(scale));
+    const first = Math.ceil(3.1 * (0.72 + 1.04 * k));
+    const second = k < 0.3 ? 0 : Math.ceil(3.1 * (1.4 + (17.7 * k ** 4) / (1 + 1.6 * Math.max(0, k - 0.86))));
+    return (first + second + 4) * step;
+  }
+  function isStraight(points, level, scale) {
+    return level >= 75 && straight(points, (2 + (level - 75) * 0.42) * unitAt(scale));
+  }
+
+  function trace(points, level, scale = 1, allowStraight = true) {
     if (points.length < 3 || level <= 0) return points;
     const k = level / 100,
-      unit = 1 / Math.max(0.25, Math.min(scale, 3));
-    if (level >= 75 && straight(points, (2 + (level - 75) * 0.42) * unit)) {
+      unit = unitAt(scale);
+    if (allowStraight && isStraight(points, level, scale)) {
       // Project pressure samples onto the chord instead of discarding the tilt
       // in pressure from a stylus at the beginning or end of a stroke.
       const a = points[0],
@@ -201,5 +224,5 @@
     const step = Math.max(0.68, (0.92 + 2.5 * k * k) * unit);
     return interpolate(refit(filter(resample(points, step), k), k, step));
   }
-  window.DrizmoGuide = { trace, snap };
+  window.DrizmoGuide = { trace, snap, reach, isStraight };
 })();

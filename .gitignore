@@ -12,3 +12,12 @@ Desktop.ini
 .DS_Store
 
 /node_modules/
+
+# Keep signing credentials outside the repository.
+*.jks
+*.p12
+*.keystore
+*.dpapi
+keystore.properties
+*.apk
+*.aab

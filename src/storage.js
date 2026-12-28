@@ -46,8 +46,7 @@
     if (cached && cached.revision === revision) return cached.png;
     const png = new Promise((resolve, reject) => {
       canvas.toBlob(
-        (blob) =>
-          blob ? resolve(blob) : reject(new ProjectError('Не удалось сохранить изображение слоя.')),
+        (blob) => (blob ? resolve(blob) : reject(new ProjectError('Не удалось сохранить изображение слоя.'))),
         'image/png',
       );
     });
@@ -109,7 +108,7 @@
       const canvas = document.createElement('canvas');
       canvas.width = width;
       canvas.height = height;
-      canvas.getContext('2d').drawImage(bitmap, 0, 0);
+      canvas.getContext('2d', window.DrizmoMobile?.canvasOptions).drawImage(bitmap, 0, 0);
       cache.set(canvas, { revision: 1, png: Promise.resolve(png) });
       return canvas;
     } finally {

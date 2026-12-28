@@ -1,5 +1,6 @@
-/* The painter operates on the whole path, in document units. Stroke opacity
-   is applied exactly once by the compositor, including at self-intersections. */
+/* A stroke may be painted in short runs. The optional cursor carries the
+   sampling phase, ink distribution and bristle flex between runs. Each run
+   starts on the shared endpoint. Opacity is applied once by the compositor. */
 (() => {
   'use strict';
   const TAU = Math.PI * 2;
@@ -8,6 +9,15 @@
   const dist = (a, b) => Math.hypot(b.x - a.x, b.y - a.y);
   function random(seed) {
     return () => (seed = (Math.imul(1664525, seed) + 1013904223) >>> 0) / 4294967296;
+  }
+  // A preview gets a copy of the cursor, so it never consumes randomness
+  // that belongs to a later committed dab.
+  function sequence(state, key, seed) {
+    let value = state[key] ?? seed;
+    return () => {
+      state[key] = value = (Math.imul(1664525, value) + 1013904223) >>> 0;
+      return value / 4294967296;
+    };
   }
   function circle(path, x, y, r) {
     path.moveTo(x + r, y);
@@ -121,11 +131,11 @@
     }
   }
 
-  function bristles(g, points, r, texture, seed) {
+  function bristles(g, points, r, texture, seed, state) {
     const rnd = random(seed);
-    let previous,
-      width,
-      length = 0;
+    let previous = state.started ? points[0] : null,
+      width = state.width,
+      length = state.length || 0;
     const track = [];
     function add(p) {
       const d = previous ? dist(previous, p) : 0;
@@ -149,6 +159,8 @@
       }
       add(b);
     }
+    state.width = width;
+    state.length = length;
     const grain = texture * Math.min(1, r / 3);
     g.fill(ribbon(track, 1 - grain * 0.33));
     if (!grain) return;
@@ -182,10 +194,10 @@
   }
 
   // Dab positions are a function of distance, never of the device's event rate.
-  function sample(points, pitch, visit) {
+  function sample(points, pitch, visit, remaining) {
     let a = points[0],
-      next = pitch;
-    visit(a.x, a.y, a.p, a.t, true);
+      next = remaining ?? pitch;
+    if (remaining == null) visit(a.x, a.y, a.p, a.t, true);
     for (let i = 1; i < points.length; i++) {
       const b = points[i],
         d = dist(a, b);
@@ -196,13 +208,14 @@
       next -= d;
       a = b;
     }
+    return next;
   }
   function jet(color, r, hard) {
     const n = clamp(Math.ceil(r * 3.5), 48, 512),
       m = n / 2;
     const stamp = document.createElement('canvas');
     stamp.width = stamp.height = n;
-    const g = stamp.getContext('2d'),
+    const g = stamp.getContext('2d', window.DrizmoMobile?.canvasOptions),
       gradient = g.createRadialGradient(m, m, 0, m, m, m);
     const core = 0.83 * hard ** 2;
     for (let i = 0; i <= 40; i++) {
@@ -233,7 +246,7 @@
     const n = Math.min(Math.floor(2048 / cols), Math.ceil(width * 2.1));
     const sheet = document.createElement('canvas');
     sheet.width = sheet.height = n * cols;
-    const g = sheet.getContext('2d'),
+    const g = sheet.getContext('2d', window.DrizmoMobile?.canvasOptions),
       dust = random(1485827);
     const scale = clamp(Math.sqrt(r / 22), 0.44, 1.9);
     const flow = 0.17 + hard * 0.41;
@@ -262,13 +275,13 @@
     cachedNozzle = { key, sheet, n, cols, width, core, flow };
     return cachedNozzle;
   }
-  function aerosol(g, points, r, hard, scatter, stamp, seed) {
-    const rnd = random(seed);
+  function aerosol(g, points, r, hard, scatter, stamp, seed, state) {
+    const rnd = sequence(state, 'spraySeed', seed);
     const { sheet, n, cols, width, core, flow } = stamp;
     const fine = r < 2.5;
     if (fine)
       roundTip(g, points, polyline(points), Math.max(1, 2 * r * (0.58 + hard * 0.42)), 0.71 + 0.29 * hard);
-    let index = 0;
+    let index = state.jetIndex ?? 0;
     function dab(x, y, p, time, first, load = 1) {
       const factor = 0.69 + p * 0.62,
         rad = r * factor;
@@ -292,20 +305,22 @@
         d,
       );
     }
-    sample(points, Math.max(0.85, r * 0.158), dab);
-    for (const p of points) {
+    state.dabGap = sample(points, Math.max(0.85, r * 0.158), dab, state.dabGap);
+    for (let i = state.started ? 1 : 0; i < points.length; i++) {
+      const p = points[i];
       for (let ms = 0; ms < p.hold; ms += 32) {
         dab(p.x, p.y, p.p, p.t, false, Math.min(1, (p.hold - ms) / 32) * Math.exp(-ms / 680));
       }
     }
+    state.jetIndex = index;
   }
 
-  function squeeze(g, points, r, ink, drips, seed) {
+  function squeeze(g, points, r, ink, drips, seed, state) {
     const drops = [],
-      rnd = random(seed),
+      rnd = sequence(state, 'dropSeed', seed),
       // A pause must keep its original shape as the stroke grows past it.
-      heldRandom = random(seed ^ 0x724db3c1),
-      speck = random(seed ^ 0xd39a6d4b);
+      heldRandom = sequence(state, 'heldSeed', seed ^ 0x724db3c1),
+      speck = sequence(state, 'speckSeed', seed ^ 0xd39a6d4b);
     const radius = (p) => Math.max(0.5, r * (0.67 + p * 0.66) * (0.83 + ink * 0.2));
     const track = points.map((p) => ({ ...p, r: radius(p.p) }));
     // Soaked felt leaves a dense centre, a thin wet rim and a few satellites.
@@ -314,19 +329,24 @@
     g.fill(core);
     if (r >= 2) {
       stroke(g, core, Math.min(2.2, r * 0.105), 0.12 + ink * 0.24);
-      sample(points, Math.max(1.1, 0.28 * r), (x, y, p) => {
-        const rad = radius(p);
-        const n = Math.floor(speck() + ink * (0.54 + rad * 0.092));
-        for (let j = 0; j < n; j++) {
-          const theta = TAU * speck(),
-            d = rad * (0.96 + 0.69 * speck() ** 4);
-          const sz = Math.min(rad * 0.11, 0.27 + Math.sqrt(rad) * 0.33 * speck() ** 2);
-          g.globalAlpha = (0.49 + 0.51 * speck()) * (0.3 + 0.7 * ink);
-          g.beginPath();
-          g.arc(x + Math.cos(theta) * d, y + Math.sin(theta) * d, sz, 0, TAU);
-          g.fill();
-        }
-      });
+      state.speckGap = sample(
+        points,
+        Math.max(1.1, 0.28 * r),
+        (x, y, p) => {
+          const rad = radius(p);
+          const n = Math.floor(speck() + ink * (0.54 + rad * 0.092));
+          for (let j = 0; j < n; j++) {
+            const theta = TAU * speck(),
+              d = rad * (0.96 + 0.69 * speck() ** 4);
+            const sz = Math.min(rad * 0.11, 0.27 + Math.sqrt(rad) * 0.33 * speck() ** 2);
+            g.globalAlpha = (0.49 + 0.51 * speck()) * (0.3 + 0.7 * ink);
+            g.beginPath();
+            g.arc(x + Math.cos(theta) * d, y + Math.sin(theta) * d, sz, 0, TAU);
+            g.fill();
+          }
+        },
+        state.speckGap,
+      );
     }
     function drop(x, y, rad, time, held) {
       const nextValue = held ? heldRandom : rnd;
@@ -350,7 +370,7 @@
     }
     if (drips) {
       const interval = () => ((14 + r * 3.3) * (0.56 + 0.99 * rnd())) / (drips * (0.56 + 0.55 * ink));
-      let next = interval() * (0.12 + 0.34 * rnd());
+      let next = state.dropGap ?? interval() * (0.12 + 0.34 * rnd());
       for (let i = 1; i < points.length; i++) {
         const a = track[i - 1],
           b = track[i],
@@ -361,8 +381,10 @@
         }
         next -= d;
       }
+      state.dropGap = next;
     }
-    for (const p of track) {
+    for (let i = state.started ? 1 : 0; i < track.length; i++) {
+      const p = track[i];
       if (!p.hold) continue;
       g.beginPath();
       g.arc(p.x, p.y, p.r * (1 + 0.155 * ink * Math.min(1, p.hold / 430)), 0, TAU);
@@ -451,17 +473,18 @@
     const stamp = type === 'spray' ? nozzle(color, r, s.hardness / 100, s.scatter / 100) : null;
     // Replaying the same input (live stabilizer, high-resolution commit,
     // settings preview) must yield identical texture and droplet locations.
-    return (g, points) => {
+    return (g, points, state = {}) => {
       g.save();
       g.globalAlpha = 1;
       g.fillStyle = g.strokeStyle = color;
       g.lineCap = g.lineJoin = 'round';
       let drops = [];
       if (type === 'marker') marker(g, points, r, (s.angle * Math.PI) / 180, s.texture / 100, seed);
-      else if (type === 'brush') bristles(g, points, r, s.texture / 100, seed);
-      else if (type === 'spray') aerosol(g, points, r, s.hardness / 100, s.scatter / 100, stamp, seed);
-      else if (type === 'squeeze') drops = squeeze(g, points, r, s.ink / 100, s.drips / 100, seed);
+      else if (type === 'brush') bristles(g, points, r, s.texture / 100, seed, state);
+      else if (type === 'spray') aerosol(g, points, r, s.hardness / 100, s.scatter / 100, stamp, seed, state);
+      else if (type === 'squeeze') drops = squeeze(g, points, r, s.ink / 100, s.drips / 100, seed, state);
       else round(g, points, r, (s.softness || 0) / 100);
+      state.started = true;
       g.restore();
       return drops;
     };

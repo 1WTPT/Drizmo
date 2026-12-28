@@ -8,7 +8,9 @@ const $ = (id) => document.getElementById(id),
     ),
   dom = (tag, cls = '') => Object.assign(document.createElement(tag), { className: cls }),
   surface = (w, h) => Object.assign(dom('canvas'), { width: w, height: h }),
-  ctx = (c) => c.getContext('2d'),
+  // On small devices keep frequently sampled buffers on the CPU. This avoids
+  // repeated GPU transfers for patches, brush masks and the layer history.
+  ctx = (c) => c.getContext('2d', window.DrizmoMobile?.canvasOptions),
   cleanName = (n) => n.trim().slice(0, 64) || 'Без названия';
 const materials = {
   concrete: 'Бетон',
@@ -29,11 +31,13 @@ const brushes = {
   marker: ['Маркер', 'M', { size: 40, opacity: 100, angle: 135, texture: 25, mode: 'smooth', stability: 72 }],
   brush: ['Кисть', 'B', { size: 42, opacity: 100, texture: 46, mode: 'smooth', stability: 72 }],
   pen: ['Перо', 'P', { size: 14, opacity: 100 }],
+  fill: ['Заливка', 'G', { tolerance: 8, opacity: 100, allLayers: false }],
   eraser: ['Ластик', 'E', { size: 68, opacity: 100, softness: 0, mode: 'smooth', stability: 72 }],
   picker: ['Пипетка', 'I', {}],
   hand: ['Рука', 'H', {}],
 };
 const labels = {
+  tolerance: 'Допуск цвета',
   size: 'Размер',
   opacity: 'Непрозрачность',
   scatter: 'Распыление',
@@ -80,6 +84,9 @@ function freshId() {
 }
 const bitmapCache = {};
 function loadImage(key) {
+  if (window.DrizmoMobile) {
+    for (const id of Object.keys(bitmapCache)) if (key !== id) delete bitmapCache[id];
+  }
   if (!bitmapCache[key]) {
     let img = new Image();
     img.src = assets[key];
@@ -141,7 +148,9 @@ function setPrefs(p = {}) {
     settings[key] = { ...defaults };
     for (const k of Object.keys(defaults)) {
       const v = p.settings?.[key]?.[k];
-      if (k === 'mode') {
+      if (k === 'allLayers') {
+        settings[key][k] = v === true;
+      } else if (k === 'mode') {
         if (['free', 'smooth', 'line'].includes(v)) settings[key][k] = v;
         else if (p.settings?.[key]?.smooth === false) settings[key][k] = 'free';
       } else if (Number.isFinite(v)) settings[key][k] = clamp(Math.round(v), minFor(k), maxFor(k));
@@ -168,7 +177,13 @@ function changed(content = true) {
   change++;
   clearTimeout(pending);
   draftStatus('Сохраняем черновик…');
-  pending = setTimeout(saveDraft, 650);
+  pending = setTimeout(saveIdleDraft, 650);
+}
+function saveIdleDraft() {
+  // A live mask is not part of the project until pointerup. Let the system
+  // finish that stroke first. Explicit pause / Back saves are not deferred.
+  if (gesture?.paint) pending = setTimeout(saveIdleDraft, 450);
+  else saveDraft();
 }
 async function saveDraft() {
   clearTimeout(pending);
@@ -186,6 +201,7 @@ async function saveDraft() {
 }
 window.drizmoBeforeClose = async () => {
   if (!ready) return true;
+  if (pendingFill) await pendingFill;
   finishGesture();
   finishPath(true);
   return (
@@ -207,7 +223,8 @@ function remember(swap, bytes = 0) {
   future.length = 0;
   past.push({ swap, bytes });
   historyBytes += bytes;
-  while (past.length > 1 && (past.length > 60 || historyBytes > 144 * 1024 * 1024))
+  const historyLimit = window.DrizmoMobile?.lowMemory ? 28 : window.DrizmoMobile ? 48 : 144;
+  while (past.length > 1 && (past.length > 60 || historyBytes > historyLimit * 1024 * 1024))
     historyBytes -= past.shift().bytes;
   historyUI();
   changed();
@@ -345,8 +362,12 @@ function updateLayerStyle(l) {
   l.canvas.hidden = !l.visible;
 }
 function thumb(l) {
+  // A hidden phone sheet does not need a high-resolution downscale on
+  // every stroke. Refresh just the changed thumbnails when it opens.
+  if (window.DrizmoMobile && document.body.dataset.sheet !== 'layers') return;
   const c = $('layers').querySelector('[data-id="' + l.id + '"] canvas');
-  if (!c) return;
+  if (!c || c.drawnRevision === l.revision) return;
+  c.drawnRevision = l.revision;
   const r = Math.min(c.width / project.width, c.height / project.height),
     w = project.width * r,
     h = project.height * r;
@@ -458,6 +479,7 @@ function refreshPalette() {
   mix.innerHTML = icon('plus', 16);
   mix.onclick = () => colorPopup(mix);
   holder.append(mix);
+  window.DrizmoMobile?.paletteReady();
 }
 function setColor(color, live = false) {
   ink = color.toUpperCase();
@@ -524,14 +546,30 @@ function slider(key, val, oninput, done = null) {
   return box;
 }
 function preview() {
+  if (tool === 'fill') {
+    const sample = $('inspector').querySelector('.fillSample');
+    if (sample) {
+      sample.style.color = ink;
+      for (const path of sample.querySelectorAll('[fill="currentColor"]'))
+        path.setAttribute('opacity', settings.fill.opacity / 100);
+    }
+    return;
+  }
   const can = $('preview');
   if (!can) return;
+  // The phone's collapsed settings sheet has no visible preview. Skip the
+  // expensive brush pass while dragging the quick size slider over the canvas.
+  if (window.DrizmoMobile && !can.clientWidth) return;
+  const h = 180,
+    w = window.DrizmoMobile ? Math.round((h * can.clientWidth) / can.clientHeight) : 580,
+    density = window.DrizmoMobile ? 2 : 1;
+  can.width = w * density;
+  can.height = h * density;
   const s = settings[tool],
-    w = (can.width = 580),
-    h = (can.height = 180),
     c = ctx(can),
-    sample = surface(w, h),
+    sample = surface(can.width, can.height),
     g = ctx(sample);
+  g.scale(density, density);
   const eraser = tool === 'eraser';
   const size = clamp(8 + Math.sqrt(s.size) * 6.4, 10, 108);
   const color = eraser ? '#111215' : ink;
@@ -556,7 +594,7 @@ function preview() {
     60;
   if (eraser || dark) {
     c.fillStyle = eraser ? '#575960' : '#a4a5a9';
-    c.fillRect(0, 0, w, h);
+    c.fillRect(0, 0, can.width, can.height);
   }
   c.globalAlpha = s.opacity / 100;
   c.drawImage(sample, 0, 0);
@@ -587,7 +625,47 @@ function chooseCap(button) {
     'right',
   );
 }
+function fillInspector(box, s) {
+  const sample = dom('div', 'fillSample checkers');
+  sample.innerHTML =
+    '<svg viewBox="0 0 292 74" preserveAspectRatio="xMidYMid slice" aria-hidden="true">' +
+    '<path d="M-6 19 Q32 49 76 31 T152 29 T227 25 T298 25 V84 H-6Z" fill="currentColor"/>' +
+    '<path d="M-6 19 Q32 49 76 31 T152 29 T227 25 T298 25" fill="none" stroke="#101114" stroke-width="5"/>' +
+    '<path d="M143 8c0 3-5 6-5 10a5 5 0 0 0 10 0c0-4-5-7-5-10Z" fill="currentColor"/></svg>';
+  const controls = dom('div', 'controls');
+  for (const key of ['tolerance', 'opacity']) {
+    controls.append(
+      slider(key, s[key], (value) => {
+        s[key] = value;
+        preview();
+        changed(false);
+      }),
+    );
+  }
+  const toggle = dom('button', 'setting');
+  toggle.id = 'fillLayers';
+  toggle.setAttribute('role', 'switch');
+  toggle.innerHTML = '<span>' + icon('layers', 18) + 'Все видимые слои</span><i class="switch"></i>';
+  const hint = dom('p');
+  hint.className = 'fillHelp';
+  function sync() {
+    toggle.setAttribute('aria-checked', String(s.allLayers));
+    hint.textContent = s.allLayers
+      ? 'Границы берутся со всех видимых слоёв. Краска попадёт только на выбранный слой.'
+      : 'Нажмите внутри контура на выбранном слое. Увеличьте допуск, чтобы захватить похожие оттенки.';
+    window.DrizmoMobile?.refresh();
+  }
+  toggle.onclick = () => {
+    s.allLayers = !s.allLayers;
+    sync();
+    changed(false);
+  };
+  box.append(sample, controls, toggle, hint);
+  sync();
+  preview();
+}
 function renderInspector() {
+  window.DrizmoMobile?.refresh();
   const box = $('inspector'),
     s = settings[tool],
     normal = !['hand', 'picker'].includes(tool);
@@ -611,11 +689,16 @@ function renderInspector() {
     const p = dom('p');
     p.textContent =
       tool === 'hand'
-        ? 'Тяните холст мышью. С любой кистью можно зажать правую кнопку. Колесо меняет масштаб, клавиша 0 возвращает холст в центр.'
+        ? window.DrizmoMobile
+          ? 'Перемещайте холст одним пальцем. Двумя пальцами можно двигать и масштабировать его с любой кистью.'
+          : 'Тяните холст мышью. С любой кистью можно зажать правую кнопку. Колесо меняет масштаб, клавиша 0 возвращает холст в центр.'
         : 'Нажмите на рисунок, чтобы взять цвет. Затем можно сразу рисовать выбранным цветом.';
     const back = dom('button', 'secondary');
     back.textContent = 'Вернуться к рисованию';
-    back.onclick = () => selectTool(previousTool);
+    back.onclick = () => {
+      selectTool(previousTool);
+      if (window.DrizmoMobile) mobileClose();
+    };
     box.append(p, back);
     return;
   }
@@ -625,6 +708,7 @@ function renderInspector() {
     renderPath();
     changed(false);
   };
+  if (tool === 'fill') return fillInspector(box, s);
   const c = dom('canvas');
   c.id = 'preview';
   const controls = dom('div', 'controls');
@@ -664,7 +748,14 @@ function renderInspector() {
       const smooth = s.mode === 'smooth';
       strength.hidden = !smooth;
       tip.hidden = smooth;
-      tip.textContent = s.mode === 'line' ? 'Ctrl · шаг угла 15°' : 'Shift · провести прямую';
+      tip.textContent = window.DrizmoMobile
+        ? s.mode === 'line'
+          ? 'Тяните от начала линии до конца'
+          : 'Без коррекции движения'
+        : s.mode === 'line'
+          ? 'Ctrl · шаг угла 15°'
+          : 'Shift · провести прямую';
+      window.DrizmoMobile?.refresh();
     };
     for (const [key, title, help] of options) {
       const b = dom('button');
@@ -685,8 +776,9 @@ function renderInspector() {
   }
   if (tool === 'pen') {
     const p = dom('p');
-    p.textContent =
-      'Ставьте точки или тяните для изгиба. Точки и белые ручки можно двигать. Enter завершает контур.';
+    p.textContent = window.DrizmoMobile
+      ? 'Ставьте точки или тяните для изгиба. Перемещайте точки и белые ручки. Нажмите «Готово», чтобы завершить контур.'
+      : 'Ставьте точки или тяните для изгиба. Точки и белые ручки можно двигать. Enter завершает контур.';
     box.append(p);
   }
   preview();
@@ -746,12 +838,16 @@ async function mount(doc, isDirty = false) {
   dirty = isDirty;
 }
 async function newDoc(w, h, name, mat, demo = false) {
+  if (demo && window.DrizmoMobile && innerWidth < innerHeight) {
+    w = 1440;
+    h = 1680;
+  }
   const first = makeLayer(1, 'Слой 1', w, h),
     layers = [first];
   if (demo) {
     const l = makeLayer(0, 'Пример', w, h),
       img = await loadImage('demo');
-    const ww = w * 0.771,
+    const ww = w * (window.DrizmoMobile ? 0.89 : 0.771),
       hh = (ww * img.height) / img.width;
     ctx(l.canvas).drawImage(img, (w - ww) / 2, (h - hh) / 2, ww, hh);
     layers.unshift(l);
